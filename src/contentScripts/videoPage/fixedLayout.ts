@@ -405,9 +405,16 @@ function applyLayout(mirror: HTMLElement, playerWrap: HTMLElement): void {
     if (!railVisible)
       break
 
+    /**
+     * 第 149 轮：轨道高度必须按**轨道自身宽度**算。
+     *
+     * 原来传的是播放器宽度（width）：1217px 高的窗口里播放器 656 宽 → 公式按 4 张卡、
+     * 155px 卡宽算封面，得出 200px；而轨道实际铺满页面宽 2016、7 张卡各 277 宽，
+     * 封面 147px + 标题 + UP 名需要 ~237px —— 于是卡片文字被 flex 压成 1px / 0px。
+     */
     const nextRailSpace = Math.max(
       0,
-      Math.round(computeRailHeight(width)),
+      Math.round(computeRailHeight(window.innerWidth)),
       renderedRailHeight,
       cardRailHeight,
     )

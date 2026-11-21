@@ -4,7 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { setHostHitOpen } from '.'
 
 import { useMessages } from '../i18n'
-import { RAIL_MAX_VISIBLE, RAIL_MIN_VISIBLE } from './types'
+import { RAIL_MIN_VISIBLE } from './types'
 
 /**
  * 视频页推荐轨道（第 27 轮）。
@@ -57,10 +57,28 @@ function markCoverFailed(url: string): void {
   failedUrls.value = next
 }
 
-/** 可见卡片数量：4~7，按容器宽与最小卡宽计算 */
+/**
+ * 单卡宽度上限：由**轨道高度**反推，保证 16:9 封面 + 两行标题 + UP 名都放得下。
+ *
+ * 第 149 轮：轨道高度被 `RAIL_H_MAX`（200px）夹住，而卡片宽度只按容器宽算（2016 / 7 = 277），
+ * 封面 16:9 就要 147px，加上文字必然溢出，flex 只能把标题压成 1px —— 用户看到「卡片都看不到字」。
+ * 现在先按高度算卡宽上限，再决定可见张数（卡变多、变窄，比例仍然正确）。
+ */
+const maxCardWidth = computed(() => {
+  const railPadding = 12 * 2
+  const cardPadding = 8 * 2
+  const textBlock = 35 + 4 + 19 // 标题两行 + 间距 + UP 名
+  const gap = 8
+  const coverH = Math.max(64, props.placement.height - railPadding - cardPadding - textBlock - gap)
+  return Math.round(coverH * 16 / 9) + cardPadding
+})
+
+/** 可见卡片数量：4~12，同时受容器宽与轨道高度约束 */
 const visibleCount = computed(() => {
-  const raw = Math.floor(props.placement.width / 168)
-  return Math.min(RAIL_MAX_VISIBLE, Math.max(RAIL_MIN_VISIBLE, raw))
+  const byWidth = Math.floor(props.placement.width / 168)
+  const byHeight = Math.ceil((props.placement.width + 12) / (maxCardWidth.value + 12))
+  const raw = Math.min(byWidth, Math.max(byHeight, RAIL_MIN_VISIBLE))
+  return Math.min(12, Math.max(RAIL_MIN_VISIBLE, raw))
 })
 
 /** 单卡宽度（含间隙之前）：容器宽去掉间隙后平均分 */

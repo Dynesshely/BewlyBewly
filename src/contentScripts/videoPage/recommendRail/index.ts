@@ -66,6 +66,15 @@ const t = useMessages()
  * `12 * 2(轨道上下 padding) + 8 * 2(卡片内边距) + 封面 + 8 + 34(标题两行) + 4 + 16(元信息)`
  * 真机轨道高度从 222~243 降到 ~196~217（减少 ≥24px）。
  */
+/**
+ * 轨道高度硬上限（第 149 轮统一到这里）。
+ *
+ * 历史上 `layout/measure.ts` 自己夹了 200，而 `computeRailPlacement` / `fixedLayout`
+ * 用的是未夹的公式值（1217px 高窗口下 272），于是「预留 272、实际渲染 200」，
+ * 卡片按 272 算宽度、按 200 渲染高度 → 文字被压没。现在公式本身封顶 200，所有消费方一致。
+ */
+export const RAIL_H_MAX = 200
+
 export function computeRailHeight(width: number): number {
   const visible = Math.min(7, Math.max(4, Math.floor(width / RAIL_MIN_CARD_WIDTH)))
   const gaps = 12 * (visible - 1)
@@ -93,7 +102,10 @@ export function computeRailHeight(width: number): number {
   // 第 55 轮：公式补上 UP 名行（真机实测约 19px），否则 1400 宽下会少算 16px、卡片底部被裁。
   // 这是**回退值**：能渲染时优先用 getRenderedCardHeight() 实测（见 fixedLayout 的 railSpace 计算）。
   const upNameLine = 19
-  return railPadding * 2 + cardPadding * 2 + coverHeight + 8 + titleLine + 4 + upNameLine + 16
+  return Math.min(
+    RAIL_H_MAX,
+    railPadding * 2 + cardPadding * 2 + coverHeight + 8 + titleLine + 4 + upNameLine + 16,
+  )
 }
 
 /** 轨道上下 padding（按密度取值，与 shadow scss 的密度段同源，第 55 轮导出给 fixedLayout 实测补偿用） */

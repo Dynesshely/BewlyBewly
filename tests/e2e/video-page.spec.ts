@@ -101,6 +101,9 @@ test.describe('视频播放页增强', () => {
 
     try {
       await ensureOverlay(page)
+      // 固定布局类是异步收敛出来的（区域测量 / 轨道高度要迭代几拍）。
+      // 先等它稳定再快照，否则 T 键那 600ms 里补上的类会被误判成「T 改变了布局」。
+      await expect(page.locator('html')).toHaveClass(/bewly-video-fixed/, { timeout: 8_000 })
       const classBefore = await page.evaluate(() => document.documentElement.className)
 
       await page.keyboard.press('t')
@@ -1482,6 +1485,9 @@ test.describe('评论区增强（Web Components）', () => {
 
     try {
       await ensureOverlay(page)
+      // 固定布局类是异步收敛出来的（区域测量 / 轨道高度要迭代几拍）。
+      // 先等它稳定再快照，否则 T 键那 600ms 里补上的类会被误判成「T 改变了布局」。
+      await expect(page.locator('html')).toHaveClass(/bewly-video-fixed/, { timeout: 8_000 })
       const classBefore = await page.evaluate(() => document.documentElement.className)
 
       await page.keyboard.press('t')

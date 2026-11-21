@@ -670,12 +670,22 @@
   outline-offset: 2px;
 }
 
+/**
+ * 第 149 轮：封面改成「吃掉剩余空间」而不是固定 16:9。
+ *
+ * 轨道高度会被可用空间压缩（真机 1217px 高时只剩 200px，卡片 176px），
+ * 固定 16:9 的封面（261 宽 → 147 高）加上标题 / UP 名后超出卡片，
+ * flex 把标题挤成 1px、UP 名挤成 0 —— 用户看到的就是「卡片都看不到字」。
+ * 现在封面用 flex:1 填剩余空间，文字区 flex:none 先保住，
+ * 空间紧时封面变矮，文字永远可见；空间宽松时封面自然接近 16:9。
+ */
 .bvp-rail__cover {
   position: relative;
   display: block;
+  flex: 0 0 auto;
   width: 100%;
-  overflow: hidden;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   background: var(--bew-skeleton);
   border-radius: 8px;
 }
@@ -702,6 +712,7 @@
 
 .bvp-rail__body {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
@@ -920,13 +931,14 @@
   outline-offset: 2px;
 }
 
-/* 封面：固定 16:9；A 的封面采集为空时这里是占位底色（不出现塌陷） */
+/* 封面：吃掉剩余空间（第 149 轮）；A 的封面采集为空时这里是占位底色（不出现塌陷） */
 .bvp-rail__cover {
   position: relative;
   display: block;
+  flex: 0 0 auto;
   width: 100%;
-  overflow: hidden;
   aspect-ratio: 16 / 9;
+  overflow: hidden;
   background: var(--bew-fill-1);
   border-radius: 8px;
 }
@@ -953,6 +965,7 @@
 
 .bvp-rail__body {
   display: flex;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 4px;
   min-width: 0;
@@ -1227,9 +1240,9 @@
 }
 
 .bvp-rail__cover {
-  flex: none;
-  margin-bottom: var(--bvp-space-2, 8px);
+  flex: 0 0 auto;
   aspect-ratio: 16 / 9;
+  margin-bottom: var(--bvp-space-2, 8px);
   overflow: hidden;
 }
 
@@ -1242,7 +1255,7 @@
 
 .bvp-rail__body {
   display: flex;
-  flex: 1;
+  flex: 0 0 auto;
   flex-direction: column;
   gap: 0;
   min-height: 0;

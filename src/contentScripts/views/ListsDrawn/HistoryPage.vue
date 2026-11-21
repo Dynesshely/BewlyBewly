@@ -40,6 +40,7 @@ import { useListScrollMemory } from '../listShared/useListScrollMemory'
 import { useListShortcuts } from '../listShared/useListShortcuts'
 import { useListVirtual } from '../listShared/useListVirtual'
 import { copyToClipboard } from '../listShared/utils'
+import ListsBatchBar from './components/ListsBatchBar.vue'
 import ListsCardSection from './components/ListsCardSection.vue'
 import ListsErrorState from './components/ListsErrorState.vue'
 import { addToWatchLater } from './fetcher'
@@ -71,6 +72,10 @@ const sections = computed(() =>
     items: group.items,
   })),
 )
+
+/** 全选范围 = 当前过滤 / 排序结果（不是服务端整份历史，避免「全选」删掉看不见的条目） */
+const selectableKeys = computed(() => sortedCards.value.map(card => String(card.key)))
+const allSelected = computed(() => history.isAllSelected(selectableKeys.value))
 
 const subtitle = computed(() => (history.paused.value
   ? tl('historyPausedSubtitle')
@@ -105,8 +110,10 @@ onMounted(() => {
   void history.refreshPausedState()
 })
 
-// j / k 浏览：翻译成方向键交给全局卡片导航（见 useListsKeyboardNav）
-useListsKeyboardNav()
+// j / k 浏览：翻译成方向键交给全局卡片导航；X 进入 / 退出批量选择（见 useListsKeyboardNav）
+useListsKeyboardNav({
+  onToggleSelect: () => history.toggleSelectMode(),
+})
 
 useListShortcuts({
   viewMode,
@@ -147,6 +154,25 @@ async function handleRemoveOne(card: ListCardItem) {
     toast.error(tl('historyDeleteFailed'))
   else
     toast.success(tl('historyDeleted'))
+}
+
+/** 批量删除所选：真实删除，二次确认后逐条串行；失败项留在选中集合里可重试 */
+async function handleRemoveSelected() {
+  const count = history.selectedCount.value
+  if (!count || history.batchBusy.value)
+    return
+  if (!confirm(tl('historyBatchConfirm', { count })))
+    return
+  const result = await history.removeSelected()
+  if (result.failed > 0) {
+    toast.warning(tl('batchPartial', {
+      ok: result.removed,
+      failed: result.failed,
+    }))
+  }
+  else {
+    toast.success(tl('batchRemovedOk', { count: result.removed }))
+  }
 }
 
 async function handleClearAll() {
@@ -235,8 +261,36 @@ function jumpToLoginPage() {
             </template>
             {{ history.paused.value ? tl('historyResume') : tl('historyPause') }}
           </Button>
+          <Button
+            size="small"
+            :type="history.selectMode.value ? 'primary' : 'default'"
+            :disabled="history.batchBusy.value"
+            :title="`${tl('selectMode')} (X)`"
+            @click="history.toggleSelectMode()"
+          >
+            <template #left>
+              <div i-tabler:checklist />
+            </template>
+            {{ history.selectMode.value ? tl('exitSelect') : tl('selectMode') }}
+          </Button>
         </template>
       </ListPageHeader>
+
+      <ListsBatchBar
+        v-if="history.selectMode.value"
+        :selected-count="history.selectedCount.value"
+        :all-selected="allSelected"
+        :busy="history.batchBusy.value"
+        :progress="history.batchProgress.value"
+        :result="history.batchResult.value"
+        :action-label="tl('batchRemove')"
+        :action-busy-label="tl('batchRemoving')"
+        :hint="tl('batchHint')"
+        @toggle-all="allSelected ? history.clearSelection() : history.selectAll(selectableKeys)"
+        @clear="history.clearSelection()"
+        @action="handleRemoveSelected"
+        @exit="history.exitSelectMode()"
+      />
 
       <ListToolbar
         ref="toolbarRef"
@@ -276,7 +330,12 @@ function jumpToLoginPage() {
           :count="section.items.length"
           :items="section.items"
           :view-mode="viewMode"
+          :selectable="history.selectMode.value"
+          :selected-keys="history.selectedKeys.value"
+          :select-disabled="history.batchBusy.value"
+          :select-label="tl('batchSelectCard')"
           @action="handleCardAction"
+          @toggle-select="history.toggleSelect"
         />
 
         <div v-if="history.hasMore.value" class="lists-load-more">

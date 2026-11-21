@@ -15,10 +15,13 @@
  *   3. 滚动位置记忆 —— 离开首页时记锚点卡片，回来时按锚点恢复（scrollMemory.ts）。
  */
 <script setup lang="ts">
+import type { ContinueWatchingItem } from './continueWatching'
 import type { HomeFeedItem } from './types'
 import { useBewlyApp } from '~/composables/useAppProvider'
+import ContinueWatching from './components/ContinueWatching.vue'
 import HomeFeed from './components/HomeFeed.vue'
 import { HOME_SIBLING_LINKS } from './constants'
+import { fetchContinueWatching } from './continueWatching'
 import { useHomeDrawnI18n } from './i18n'
 
 const props = defineProps<{
@@ -32,6 +35,9 @@ const { handleBackToTop, scrollbarRef } = useBewlyApp()
 const feedRef = ref<InstanceType<typeof HomeFeed> | null>(null)
 const refreshing = ref<boolean>(false)
 const loadedCount = ref<number>(props.initialItems.length)
+
+/** 「继续观看」条目：辅助信息，异步加载，失败就整块不渲染 */
+const continueItems = ref<ContinueWatchingItem[]>([])
 
 /** 回到顶部按钮：滚过两屏才出现（与 views/Home 的阈值一致） */
 const TWO_SCREENS = 2
@@ -102,6 +108,10 @@ function handleCount(value: number) {
 onMounted(() => {
   bindShell()
   window.addEventListener('resize', updateViewportHeight)
+  // 不阻塞首页首屏：推荐流先渲染，这条辅助信息后到
+  void fetchContinueWatching().then((items) => {
+    continueItems.value = items
+  })
 })
 
 watch(scrollbarRef, () => nextTick(bindShell))
@@ -164,6 +174,8 @@ onBeforeUnmount(() => {
         </nav>
       </div>
     </header>
+
+    <ContinueWatching :items="continueItems" />
 
     <HomeFeed
       ref="feedRef"

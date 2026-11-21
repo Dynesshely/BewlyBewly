@@ -31,7 +31,7 @@ export interface ListsMessages {
   remove: string
   removed: string
   removeFailed: string
-  /** 批量选择 */
+  /** 批量选择（三页共用同一套操作条与文案） */
   selectMode: string
   exitSelect: string
   selectAll: string
@@ -39,6 +39,30 @@ export interface ListsMessages {
   selectedCount: string
   batchRemove: string
   batchRemoveConfirm: string
+  /** 操作条：清空当前选择（不退出选择模式） */
+  batchClear: string
+  /** 操作条的无障碍名称 */
+  batchToolbar: string
+  /** 单张卡片勾选框的无障碍名称前缀（后面拼视频标题） */
+  batchSelectCard: string
+  /** 在途进度：正在处理 {done}/{total}… */
+  batchProgress: string
+  /** 部分失败：成功 {ok} 项，失败 {failed} 项 */
+  batchResultPartial: string
+  /** 操作条右侧的用法提示（三页同一句） */
+  batchHint: string
+  /** 历史：删除所选前的二次确认 */
+  historyBatchConfirm: string
+  /** 收藏：取消收藏所选前的二次确认 */
+  favoritesBatchConfirm: string
+  /** 执行按钮文案 */
+  batchUnfavorite: string
+  batchRemoving: string
+  batchUnfavoriting: string
+  batchRemovedOk: string
+  batchUnfavoritedOk: string
+  batchPartial: string
+  batchFailed: string
   /** 顶部「已加载 N 条」 */
   loadedCount: string
   totalCount: string
@@ -63,7 +87,6 @@ export interface ListsMessages {
   watchLaterRemoveWatched: string
   watchLaterRemoveWatchedConfirm: string
   watchLaterRemoveWatchedOk: string
-  watchLaterBatchHint: string
 
   /* 历史 */
   historyTitle: string
@@ -142,7 +165,22 @@ const CMN_CN: ListsMessages = {
   deselectAll: '取消全选',
   selectedCount: '已选 {count} 项',
   batchRemove: '删除所选',
-  batchRemoveConfirm: '确定从稍后再看移除所选的 {count} 个视频吗？',
+  batchRemoveConfirm: '确定移除所选的 {count} 个视频吗？此操作不可恢复。',
+  batchClear: '取消选择',
+  batchToolbar: '批量操作',
+  batchSelectCard: '选择',
+  batchProgress: '正在处理 {done}/{total}…',
+  batchResultPartial: '成功 {ok} 项，失败 {failed} 项；失败项已保留选中，可直接重试',
+  batchHint: '点卡片上的方框选择，按 Esc 退出选择。',
+  historyBatchConfirm: '确定删除所选的 {count} 条历史记录吗？删除后无法恢复。',
+  favoritesBatchConfirm: '确定取消收藏所选的 {count} 个视频吗？',
+  batchUnfavorite: '取消收藏所选',
+  batchRemoving: '正在删除…',
+  batchUnfavoriting: '正在取消收藏…',
+  batchRemovedOk: '已移除 {count} 项',
+  batchUnfavoritedOk: '已取消收藏 {count} 项',
+  batchPartial: '成功 {ok} 项，失败 {failed} 项',
+  batchFailed: '批量操作失败，请稍后重试',
   loadedCount: '已加载 {count} 条',
   totalCount: '共 {count} 条',
   noMatchTitle: '没有匹配的内容',
@@ -162,7 +200,6 @@ const CMN_CN: ListsMessages = {
   watchLaterRemoveWatched: '移除看过的',
   watchLaterRemoveWatchedConfirm: '接口会移除所有「有观看进度」的视频（含看了一部分的），不只是已看完的。确定继续吗？',
   watchLaterRemoveWatchedOk: '已移除看过的视频',
-  watchLaterBatchHint: '点卡片右上角的方框选择，或用「全选」一次选完当前列表。',
 
   historyTitle: '历史记录',
   historySubtitle: '按时间倒序记录你最近看过的视频',
@@ -239,7 +276,22 @@ const CMN_TW: ListsMessages = {
   deselectAll: '取消全選',
   selectedCount: '已選 {count} 項',
   batchRemove: '刪除所選',
-  batchRemoveConfirm: '確定從稍後再看移除所選的 {count} 支影片嗎？',
+  batchRemoveConfirm: '確定移除所選的 {count} 支影片嗎？此操作無法復原。',
+  batchClear: '取消選取',
+  batchToolbar: '批次操作',
+  batchSelectCard: '選取',
+  batchProgress: '正在處理 {done}/{total}…',
+  batchResultPartial: '成功 {ok} 項，失敗 {failed} 項；失敗項已保留選取，可直接重試',
+  batchHint: '按卡片上的方框選取，按 Esc 退出選取。',
+  historyBatchConfirm: '確定刪除所選的 {count} 筆觀看歷史嗎？刪除後無法復原。',
+  favoritesBatchConfirm: '確定取消收藏所選的 {count} 支影片嗎？',
+  batchUnfavorite: '取消收藏所選',
+  batchRemoving: '正在刪除…',
+  batchUnfavoriting: '正在取消收藏…',
+  batchRemovedOk: '已移除 {count} 項',
+  batchUnfavoritedOk: '已取消收藏 {count} 項',
+  batchPartial: '成功 {ok} 項，失敗 {failed} 項',
+  batchFailed: '批次操作失敗，請稍後重試',
   loadedCount: '已載入 {count} 筆',
   totalCount: '共 {count} 筆',
   noMatchTitle: '沒有符合的內容',
@@ -259,7 +311,6 @@ const CMN_TW: ListsMessages = {
   watchLaterRemoveWatched: '移除看过的',
   watchLaterRemoveWatchedConfirm: '確定移除所有已看完的影片嗎？',
   watchLaterRemoveWatchedOk: '已移除看過的影片',
-  watchLaterBatchHint: '按卡片右上角的方框選取，或用「全選」一次選完目前清單。',
 
   historyTitle: '觀看歷史',
   historySubtitle: '按時間倒序記錄你最近看過的影片',
@@ -334,7 +385,22 @@ const JYUT: ListsMessages = {
   deselectAll: '取消全選',
   selectedCount: '揀咗 {count} 項',
   batchRemove: '刪除揀咗嘅',
-  batchRemoveConfirm: '確定喺稍後再看移除揀咗嘅 {count} 支影片？',
+  batchRemoveConfirm: '確定移除揀咗嘅 {count} 支影片？做咗就復原唔到。',
+  batchClear: '唔揀',
+  batchToolbar: '批量操作',
+  batchSelectCard: '揀',
+  batchProgress: '處理緊 {done}/{total}…',
+  batchResultPartial: '成功 {ok} 項，失敗 {failed} 項；失敗嘅仲揀住，可以直接再試',
+  batchHint: '撳卡片上面個格仔揀，按 Esc 退出。',
+  historyBatchConfirm: '確定刪除揀咗嘅 {count} 筆觀看歷史？刪咗就復原唔到。',
+  favoritesBatchConfirm: '確定取消收藏揀咗嘅 {count} 支影片？',
+  batchUnfavorite: '取消收藏揀咗嘅',
+  batchRemoving: '刪除緊…',
+  batchUnfavoriting: '取消收藏緊…',
+  batchRemovedOk: '移除咗 {count} 項',
+  batchUnfavoritedOk: '取消收藏咗 {count} 項',
+  batchPartial: '成功 {ok} 項，失敗 {failed} 項',
+  batchFailed: '批量操作失敗，轉頭再試',
   loadedCount: '載入咗 {count} 筆',
   totalCount: '總共 {count} 筆',
   noMatchTitle: '冇符合嘅內容',
@@ -354,7 +420,6 @@ const JYUT: ListsMessages = {
   watchLaterRemoveWatched: '移除睇晒嘅',
   watchLaterRemoveWatchedConfirm: '確定移除所有睇晒嘅影片？',
   watchLaterRemoveWatchedOk: '移除咗睇過嘅影片',
-  watchLaterBatchHint: '撳卡片右上角個格仔揀，或者用「全選」一次揀晒。',
 
   historyTitle: '觀看歷史',
   historySubtitle: '按時間倒序記低你最近睇過嘅影片',
@@ -431,7 +496,22 @@ const EN: ListsMessages = {
   deselectAll: 'Deselect all',
   selectedCount: '{count} selected',
   batchRemove: 'Remove selected',
-  batchRemoveConfirm: 'Remove the {count} selected videos from Watch Later?',
+  batchRemoveConfirm: 'Remove the {count} selected videos? This cannot be undone.',
+  batchClear: 'Clear selection',
+  batchToolbar: 'Batch actions',
+  batchSelectCard: 'Select',
+  batchProgress: 'Working {done}/{total}…',
+  batchResultPartial: 'Succeeded {ok}, failed {failed}; failed items stay selected so you can retry',
+  batchHint: 'Use the checkbox on a card. Press Esc to exit selection.',
+  historyBatchConfirm: 'Delete the {count} selected history entries? This cannot be undone.',
+  favoritesBatchConfirm: 'Remove the {count} selected videos from this folder?',
+  batchUnfavorite: 'Remove from favorites',
+  batchRemoving: 'Removing…',
+  batchUnfavoriting: 'Unfavoriting…',
+  batchRemovedOk: 'Removed {count} items',
+  batchUnfavoritedOk: 'Unfavorited {count} items',
+  batchPartial: 'Succeeded {ok}, failed {failed}',
+  batchFailed: 'Batch action failed, please try again',
   loadedCount: '{count} loaded',
   totalCount: '{count} items',
   noMatchTitle: 'No matching items',
@@ -451,7 +531,6 @@ const EN: ListsMessages = {
   watchLaterRemoveWatched: 'Remove watched',
   watchLaterRemoveWatchedConfirm: 'Remove every watched video from the list?',
   watchLaterRemoveWatchedOk: 'Watched videos removed',
-  watchLaterBatchHint: 'Use the checkbox on a card, or "Select all" to pick everything currently loaded.',
 
   historyTitle: 'History',
   historySubtitle: 'Your recently watched videos, newest first',

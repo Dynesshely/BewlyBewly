@@ -25,6 +25,7 @@
  * `keyword` 只作用于已加载的卡片。
  */
 import type { FavFolderApiItem, FavResourceApiItem } from './types'
+import type { BatchOutcome } from './useBatchSelection'
 import { computed, ref } from 'vue'
 import { LIST_SCOPE } from './constants'
 import {
@@ -37,6 +38,7 @@ import {
   toErrorMessage,
   unfavoriteResource,
 } from './fetcher'
+import { useBatchSelection } from './useBatchSelection'
 import { favResourceToCard, isFavResourceAudio, matchesKeyword } from './utils'
 
 export function useFavorites() {
@@ -59,7 +61,18 @@ export function useFavorites() {
 
   /** 前端过滤词（只作用于已加载项） */
   const keyword = ref('')
-  const pending = ref(false)
+  /** 页面级写操作在途（收藏夹增删改） */
+  const pendingAction = ref(false)
+
+  /**
+   * 批量选择（与稍后再看 / 历史共用同一套状态机）。
+   *
+   * 批量取消收藏逐条走 {@link unfavoriteResource}：仓库里没有「批量移动收藏夹」的现成接口，
+   * 本轮也不自造新接口 —— 选择模式里只提供「取消收藏」这一个批量写操作。
+   */
+  const selection = useBatchSelection()
+  /** 任一写操作在途（禁用按钮，防重复提交） */
+  const pending = computed(() => selection.busy.value || pendingAction.value)
   /** 新建收藏夹输入框 */
   const creating = ref(false)
   const createDraft = ref('')
@@ -180,10 +193,11 @@ export function useFavorites() {
     }
   }
 
-  /** 选一个收藏夹（切换时清空内容重新拉第一页） */
+  /** 选一个收藏夹（切换时清空内容重新拉第一页，并退出批量选择） */
   async function selectFolder(id: number) {
     if (selectedId.value === id && loaded.value)
       return
+    selection.exitSelectMode()
     selectedId.value = id
     resetContent()
     await loadPage(true)
@@ -238,11 +252,30 @@ export function useFavorites() {
     if (!result.ok)
       return result.reason
     medias.value = medias.value.filter(entry => entry !== item)
+    selection.deselect(key)
     folderCount.value = Math.max(0, folderCount.value - 1)
     const folder = selectedFolder.value
     if (folder && typeof folder.media_count === 'number')
       folder.media_count = Math.max(0, folder.media_count - 1)
     return null
+  }
+
+  /**
+   * 批量取消收藏所选：逐条串行调 resource/deal，边发边更新进度。
+   *
+   * 失败项留在选中集合里（选择模式不退出），页面据此提示「成功 N / 失败 M」并允许重试。
+   */
+  async function removeSelected(): Promise<BatchOutcome> {
+    const keys = [...selection.selectedKeys.value]
+    if (!keys.length) {
+      return {
+        total: 0,
+        removed: 0,
+        failed: 0,
+        failedKeys: [],
+      }
+    }
+    return selection.runBatch(keys, key => unfavorite(key))
   }
 
   /** 新建收藏夹（成功后刷新列表并选中新夹） */
@@ -253,7 +286,7 @@ export function useFavorites() {
     if (folders.value.some(folder => folder.title === name))
       return { ok: false, reason: 'exists' }
 
-    pending.value = true
+    pendingAction.value = true
     const beforeIds = new Set(folders.value.map(folder => folder.id))
     try {
       const result = await createFavFolder(name)
@@ -270,7 +303,7 @@ export function useFavorites() {
       return { ok: true }
     }
     finally {
-      pending.value = false
+      pendingAction.value = false
     }
   }
 
@@ -281,7 +314,7 @@ export function useFavorites() {
       return 'empty'
     if (folders.value.some(folder => folder.id !== id && folder.title === name))
       return 'exists'
-    pending.value = true
+    pendingAction.value = true
     try {
       const result = await renameFavFolder(id, name)
       if (!result.ok)
@@ -292,13 +325,13 @@ export function useFavorites() {
       return null
     }
     finally {
-      pending.value = false
+      pendingAction.value = false
     }
   }
 
   /** 删除收藏夹（删的是当前夹时回退到第一个） */
   async function removeFolder(id: number): Promise<string | null> {
-    pending.value = true
+    pendingAction.value = true
     try {
       const result = await deleteFavFolder(id)
       if (!result.ok)
@@ -324,7 +357,7 @@ export function useFavorites() {
       return null
     }
     finally {
-      pending.value = false
+      pendingAction.value = false
     }
   }
 
@@ -355,6 +388,14 @@ export function useFavorites() {
     hasMore,
     keyword,
     pending,
+    // 批量选择（三页同名同义，页面用 isAllSelected(keys) 判断当前过滤结果是否全选）
+    selectMode: selection.selectMode,
+    selectedKeys: selection.selectedKeys,
+    selectedCount: selection.selectedCount,
+    isAllSelected: selection.isAllSelected,
+    batchBusy: selection.busy,
+    batchProgress: selection.progress,
+    batchResult: selection.lastOutcome,
     creating,
     createDraft,
     openCreate,
@@ -365,6 +406,12 @@ export function useFavorites() {
     selectFolder,
     isAudioKey,
     unfavorite,
+    removeSelected,
+    toggleSelectMode: selection.toggleSelectMode,
+    exitSelectMode: selection.exitSelectMode,
+    toggleSelect: selection.toggleSelect,
+    selectAll: selection.selectAll,
+    clearSelection: selection.clearSelection,
     createFolder,
     renameFolder,
     removeFolder,

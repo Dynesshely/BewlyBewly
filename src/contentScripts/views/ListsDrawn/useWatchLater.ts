@@ -1,3 +1,4 @@
+import type { WatchLaterApiItem } from './types'
 /**
  * 稍后再看（API 自绘）的数据与写操作。
  *
@@ -17,7 +18,7 @@
  * 所以接口失败时「完全不碰原生页面」是结构性保证，不需要额外回滚代码：
  * 失败只把页面切成错误态 + 重试按钮，账号数据不受影响。
  */
-import type { WatchLaterApiItem } from './types'
+import type { BatchOutcome } from './useBatchSelection'
 import { computed, ref } from 'vue'
 import { LIST_SCOPE } from './constants'
 import {
@@ -28,6 +29,7 @@ import {
   removeWatchLater,
   toErrorMessage,
 } from './fetcher'
+import { useBatchSelection } from './useBatchSelection'
 import { watchLaterToCard } from './utils'
 
 export function useWatchLater() {
@@ -39,17 +41,19 @@ export function useWatchLater() {
   /** 失败时用于「在原版页面打开」的兜底地址 */
   const nativeUrl = 'https://www.bilibili.com/watchlater/#/list'
 
-  /** 批量选择模式 */
-  const selectMode = ref(false)
-  /** 已选卡片的 key（`wl-<aid>`） */
-  const selectedKeys = ref<string[]>([])
-  /** 正在提交的写操作（禁用按钮，防重复点击） */
-  const pending = ref(false)
+  /**
+   * 批量选择（与历史 / 收藏共用同一套状态机）。
+   *
+   * 选择模式、全选、Esc、写操作在途禁用、逐条进度、失败项保留选中，全部在
+   * {@link useBatchSelection} 里，三页行为一致；这里只提供「哪条 key 怎么删」。
+   */
+  const selection = useBatchSelection()
+  /** 页面级写操作在途（清空 / 移除已看完） */
+  const pendingAction = ref(false)
+  /** 任一写操作在途（禁用按钮，防重复提交） */
+  const pending = computed(() => selection.busy.value || pendingAction.value)
 
   const cards = computed(() => items.value.map(watchLaterToCard))
-
-  const selectedCount = computed(() => selectedKeys.value.length)
-  const allSelected = computed(() => cards.value.length > 0 && selectedKeys.value.length === cards.value.length)
 
   /** 已看完的条数（progress === -1 或已看满；用于「移除已看完」按钮的可用性） */
   const watchedCount = computed(() => items.value.filter(item =>
@@ -63,7 +67,7 @@ export function useWatchLater() {
     loaded.value = false
     error.value = ''
     needLogin.value = false
-    selectedKeys.value = []
+    selection.exitSelectMode()
   }
 
   /** 首次加载 / 重试：清空后重新拉全量 */
@@ -97,34 +101,6 @@ export function useWatchLater() {
     }
   }
 
-  function exitSelectMode() {
-    selectMode.value = false
-    selectedKeys.value = []
-  }
-
-  function toggleSelectMode() {
-    if (selectMode.value)
-      exitSelectMode()
-    else
-      selectMode.value = true
-  }
-
-  function toggleSelect(key: string) {
-    const index = selectedKeys.value.indexOf(key)
-    if (index === -1)
-      selectedKeys.value.push(key)
-    else
-      selectedKeys.value.splice(index, 1)
-  }
-
-  function selectAll() {
-    selectedKeys.value = cards.value.map(card => String(card.key))
-  }
-
-  function clearSelection() {
-    selectedKeys.value = []
-  }
-
   /** 从本地列表移除（写操作成功后调用，避免整页重排） */
   function removeLocal(key: string) {
     const target = cards.value.find(card => card.key === key)
@@ -132,7 +108,7 @@ export function useWatchLater() {
     if (!raw)
       return
     items.value = items.value.filter(item => item !== raw)
-    selectedKeys.value = selectedKeys.value.filter(item => item !== key)
+    selection.deselect(key)
   }
 
   /** 移除单条；返回 null 表示成功，否则是失败原因 */
@@ -149,52 +125,44 @@ export function useWatchLater() {
     return result.reason
   }
 
-  /** 批量移除所选；返回失败条数 */
-  async function removeSelected(): Promise<{ removed: number, failed: number }> {
-    const keys = [...selectedKeys.value]
-    if (!keys.length)
-      return { removed: 0, failed: 0 }
-
-    pending.value = true
-    let removed = 0
-    let failed = 0
-    try {
-      for (const key of keys) {
-        const reason = await removeOne(key)
-        if (reason)
-          failed++
-        else
-          removed++
+  /**
+   * 批量移除所选：逐条串行调 del 接口，边发边更新进度。
+   *
+   * 失败项会留在选中集合里（选择模式不退出），页面据此提示「成功 N / 失败 M」并允许重试。
+   */
+  async function removeSelected(): Promise<BatchOutcome> {
+    const keys = [...selection.selectedKeys.value]
+    if (!keys.length) {
+      return {
+        total: 0,
+        removed: 0,
+        failed: 0,
+        failedKeys: [],
       }
-      exitSelectMode()
     }
-    finally {
-      pending.value = false
-    }
-    return { removed, failed }
+    return selection.runBatch(keys, key => removeOne(key))
   }
 
   /** 全部清空 */
   async function clearAll(): Promise<string | null> {
-    pending.value = true
+    pendingAction.value = true
     try {
       const result = await clearWatchLater()
       if (!result.ok)
         return result.reason
       items.value = []
-      selectedKeys.value = []
-      selectMode.value = false
+      selection.exitSelectMode()
       loaded.value = true
       return null
     }
     finally {
-      pending.value = false
+      pendingAction.value = false
     }
   }
 
   /** 移除所有已看完 */
   async function removeWatched(): Promise<string | null> {
-    pending.value = true
+    pendingAction.value = true
     try {
       const result = await removeWatchedFromWatchLater()
       if (!result.ok)
@@ -203,7 +171,7 @@ export function useWatchLater() {
       return null
     }
     finally {
-      pending.value = false
+      pendingAction.value = false
     }
   }
 
@@ -221,22 +189,25 @@ export function useWatchLater() {
     error,
     needLogin,
     nativeUrl,
-    // 选择
-    selectMode,
-    selectedKeys,
-    selectedCount,
-    allSelected,
+    // 选择（三页同名同义，页面用 isAllSelected(keys) 判断当前过滤结果是否全选）
+    selectMode: selection.selectMode,
+    selectedKeys: selection.selectedKeys,
+    selectedCount: selection.selectedCount,
+    isAllSelected: selection.isAllSelected,
+    batchBusy: selection.busy,
+    batchProgress: selection.progress,
+    batchResult: selection.lastOutcome,
     watchedCount,
     pending,
     // 动作
     load,
     refresh,
     resetState,
-    toggleSelectMode,
-    exitSelectMode,
-    toggleSelect,
-    selectAll,
-    clearSelection,
+    toggleSelectMode: selection.toggleSelectMode,
+    exitSelectMode: selection.exitSelectMode,
+    toggleSelect: selection.toggleSelect,
+    selectAll: selection.selectAll,
+    clearSelection: selection.clearSelection,
     removeOne,
     removeSelected,
     clearAll,

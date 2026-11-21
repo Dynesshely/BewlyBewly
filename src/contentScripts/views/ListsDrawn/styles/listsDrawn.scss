@@ -2,7 +2,7 @@
  * 三个列表页（稍后再看 / 历史 / 收藏）自绘新增的样式。
  *
  * 只写 listShared 里没有的东西：
- * - 批量选择工具条与卡片选中态（稍后再看）；
+ * - 批量操作条与卡片选中态（稍后再看 / 历史 / 收藏三页共用）；
  * - 加载更多 / 到底提示；
  * - 收藏页的「左侧收藏夹 + 右侧网格」两栏布局（窄屏堆叠）；
  * - 收藏夹侧栏的列表项、更多菜单、确认框、新建输入。
@@ -19,7 +19,7 @@
 }
 /* #endregion */
 
-/* #region 批量选择工具条（稍后再看） */
+/* #region 批量操作条（稍后再看 / 历史 / 收藏三页共用） */
 .lists-batch-bar {
   position: sticky;
   top: var(--bew-top-bar-height, 64px);
@@ -43,8 +43,23 @@
 }
 
 .lists-batch-bar__hint {
+  margin-left: auto;
   font-size: 11px;
   color: var(--bew-text-3);
+}
+
+/* 在途进度 / 失败结果：读屏用 aria-live，视觉上用不同颜色区分 */
+.lists-batch-bar__status {
+  font-size: 12px;
+  color: var(--bew-text-2);
+}
+
+.lists-batch-bar__status.is-error {
+  color: var(--bew-error-color);
+}
+
+.lists-batch-bar.is-busy {
+  cursor: progress;
 }
 
 .lists-batch-bar__btn {
@@ -77,7 +92,45 @@
   opacity: 0.5;
 }
 
+.lists-batch-bar__btn.is-busy {
+  cursor: progress;
+  opacity: 0.7;
+}
+
 .lists-batch-bar__btn:focus-visible {
+  outline: 2px solid var(--bew-theme-color);
+  outline-offset: 2px;
+}
+
+/* 退出选择（Esc）：图标按钮，与操作条右侧对齐 */
+.lists-batch-bar__exit {
+  display: grid;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  font-size: 14px;
+  color: var(--bew-text-3);
+  cursor: pointer;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition:
+    color var(--bew-motion-fast, 140ms) var(--bew-ease-out, ease),
+    background-color var(--bew-motion-fast, 140ms) var(--bew-ease-out, ease);
+  place-items: center;
+}
+
+.lists-batch-bar__exit:hover:not(:disabled) {
+  color: var(--bew-text-1);
+  background: var(--bew-fill-1);
+}
+
+.lists-batch-bar__exit:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.lists-batch-bar__exit:focus-visible {
   outline: 2px solid var(--bew-theme-color);
   outline-offset: 2px;
 }
@@ -529,6 +582,7 @@
 /* #region 减少动态效果 */
 @media (prefers-reduced-motion: reduce) {
   .lists-batch-bar__btn,
+  .lists-batch-bar__exit,
   .lists-drawn-card,
   .lists-fav-side__link,
   .lists-fav-side__more,

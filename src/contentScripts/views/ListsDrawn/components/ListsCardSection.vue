@@ -51,6 +51,19 @@ function isSelected(key: string | number): boolean {
 }
 
 /**
+ * 勾选框的无障碍名称：前缀 + 视频标题。
+ *
+ * 只给一个统一的「选择」会让读屏里每张卡片的勾选框听起来完全一样，
+ * 用户无法判断当前焦点是哪一条；拼上标题才能分辨。
+ */
+function selectAriaLabel(item: ListCardItem): string {
+  const title = item.video?.title?.trim()
+  return title
+    ? `${props.selectLabel}：${title}`
+    : props.selectLabel
+}
+
+/**
  * 选择模式下点卡片任意位置 = 切换选中，并且**不能**跳转。
  *
  * 用 capture 阶段拦截：卡片内部是 `<a>`（ALink），冒泡阶段再去 preventDefault 时
@@ -93,7 +106,8 @@ function handleCardClickCapture(event: MouseEvent, item: ListCardItem) {
           :class="{ 'is-checked': isSelected(item.key) }"
           :disabled="selectDisabled"
           :aria-pressed="isSelected(item.key)"
-          :aria-label="selectLabel"
+          :aria-label="selectAriaLabel(item)"
+          :title="selectAriaLabel(item)"
           @click.stop.prevent="emit('toggleSelect', String(item.key))"
         >
           <span

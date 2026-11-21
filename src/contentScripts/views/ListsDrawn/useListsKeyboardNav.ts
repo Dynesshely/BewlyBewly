@@ -1,12 +1,17 @@
 /**
- * 列表页（历史 / 稍后再看 / 收藏）的 vim 式 j / k 浏览。
+ * 列表页（历史 / 稍后再看 / 收藏）的 vim 式 j / k 浏览，以及批量选择的 X 开关。
  *
- * # 为什么需要单独一段
+ * # j / k
  *
  * 卡片高亮 / 滚动 / Enter 打开都由 App.vue 的 `useKeyboardCardNavigation` 统一处理
  * （它认得 shadow root 里带 `data-video-card` 的卡片，列表页正好复用 `VideoCard`），
  * 但**方向键之外它不认 j / k**。列表页是典型的长列表浏览场景，用户按 j / k 时
  * 页面毫无反应 —— 属于「提示里没写、但按下去应该有」的心智负担。
+ *
+ * # X（第 146 轮）
+ *
+ * 三个列表页统一用 X 进入 / 退出批量选择。它和 j / k 共用同一套「不接管」判定：
+ * 输入框 / 可编辑区 / 浮层打开时完全不生效（见 `shortcutGuards`）。
  *
  * # 做法：把 j / k 翻译成 ArrowDown / ArrowUp
  *
@@ -20,27 +25,11 @@
 
 import { onBeforeUnmount, onMounted } from 'vue'
 import { settings } from '~/logic'
+import { isOverlayOpen, isTypingContext } from './shortcutGuards'
 
-/** 浮层选择器（与 App.vue 的 hasShadowOverlay 口径一致） */
-const OVERLAY_SELECTOR = '.dialog, #settings-window, .command-palette-mask, .keyboard-help-mask, .bewly-iframe-drawer'
-
-function isTypingContext(event: KeyboardEvent): boolean {
-  const path = typeof event.composedPath === 'function'
-    ? event.composedPath()
-    : []
-  for (const node of path) {
-    if (!(node instanceof HTMLElement))
-      continue
-    if (node.isContentEditable || node.matches?.('input, textarea, select'))
-      return true
-  }
-  const active = document.activeElement as HTMLElement | null
-  return Boolean(active && active !== document.body && active.matches?.('input, textarea, select, [contenteditable="true"]'))
-}
-
-function isOverlayOpen(): boolean {
-  const root = document.querySelector('#bewly')?.shadowRoot
-  return Boolean(root?.querySelector(OVERLAY_SELECTOR))
+export interface ListsKeyboardNavOptions {
+  /** X：进入 / 退出批量选择（不传则不接管 X） */
+  onToggleSelect?: () => void
 }
 
 function isJKey(key: string): boolean {
@@ -51,7 +40,11 @@ function isKKey(key: string): boolean {
   return key === 'k' || key === 'K'
 }
 
-export function useListsKeyboardNav(): void {
+function isXKey(key: string): boolean {
+  return key === 'x' || key === 'X'
+}
+
+export function useListsKeyboardNav(options: ListsKeyboardNavOptions = {}): void {
   function handleKeydown(event: KeyboardEvent): void {
     // 只处理真实按键：本 handler 派发的合成 ArrowDown/ArrowUp 直接放行给全局导航
     if (!event.isTrusted)
@@ -60,14 +53,27 @@ export function useListsKeyboardNav(): void {
       return
     if (event.ctrlKey || event.metaKey || event.altKey)
       return
+    if (event.shiftKey)
+      return
+    if (isTypingContext(event) || isOverlayOpen())
+      return
+
+    // X：批量选择开关（与键盘导航开关无关，属于页面级操作）
+    if (isXKey(event.key)) {
+      if (!options.onToggleSelect)
+        return
+      event.preventDefault()
+      event.stopPropagation()
+      options.onToggleSelect()
+      return
+    }
+
     if (!isJKey(event.key) && !isKKey(event.key))
       return
     // 键盘导航被用户关掉 / 正在聚焦浏览：不吞按键（否则 j/k 会静默失效）
     if (!settings.value.keyboardNavEnabled)
       return
     if (document.documentElement.classList.contains('bewly-focus-browse'))
-      return
-    if (isTypingContext(event) || isOverlayOpen())
       return
 
     // 吃掉原始按键，再把等价的方向键交给全局导航（capture 阶段先于全局的冒泡监听）

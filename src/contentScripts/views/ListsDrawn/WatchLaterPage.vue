@@ -40,6 +40,7 @@ import { useListScrollMemory } from '../listShared/useListScrollMemory'
 import { useListShortcuts } from '../listShared/useListShortcuts'
 import { useListVirtual } from '../listShared/useListVirtual'
 import { copyToClipboard } from '../listShared/utils'
+import ListsBatchBar from './components/ListsBatchBar.vue'
 import ListsCardSection from './components/ListsCardSection.vue'
 import ListsErrorState from './components/ListsErrorState.vue'
 import { useListsI18n } from './i18n'
@@ -82,6 +83,10 @@ const filteredCards = computed<Array<ListCardItem>>(() => {
 const visibleCards = computed(() => filteredCards.value.slice(0, visibleCount.value))
 const hasLocalMore = computed(() => visibleCount.value < filteredCards.value.length)
 
+/** 全选范围 = 当前过滤结果里已加载的卡片（分页只是渲染优化，不是「全选」的边界） */
+const selectableKeys = computed(() => filteredCards.value.map(card => String(card.key)))
+const allSelected = computed(() => wl.isAllSelected(selectableKeys.value))
+
 /** 稍后再看不做日期分组：排序完直接一张网格（列表页仍沿用「分组」这一层以复用网格样式） */
 const sections = computed(() => [
   { key: 'all', label: '', items: visibleCards.value },
@@ -119,8 +124,10 @@ onMounted(() => {
   void wl.load()
 })
 
-// j / k 浏览：翻译成方向键交给全局卡片导航（见 useListsKeyboardNav）
-useListsKeyboardNav()
+// j / k 浏览：翻译成方向键交给全局卡片导航；X 进入 / 退出批量选择（见 useListsKeyboardNav）
+useListsKeyboardNav({
+  onToggleSelect: () => wl.toggleSelectMode(),
+})
 
 useListShortcuts({
   viewMode,
@@ -193,17 +200,23 @@ async function handleRemoveWatched() {
     toast.success(tl('watchLaterRemoveWatchedOk'))
 }
 
+/** 批量移除所选：二次确认后逐条串行；失败项留在选中集合里，可直接重试 */
 async function handleRemoveSelected() {
   const count = wl.selectedCount.value
-  if (!count)
+  if (!count || wl.batchBusy.value)
     return
   if (!confirm(tl('batchRemoveConfirm', { count })))
     return
   const result = await wl.removeSelected()
-  if (result.failed > 0)
-    toast.error(`${tl('removeFailed')} (${result.removed}/${count})`)
-  else
-    toast.success(tl('removed'))
+  if (result.failed > 0) {
+    toast.warning(tl('batchPartial', {
+      ok: result.removed,
+      failed: result.failed,
+    }))
+  }
+  else {
+    toast.success(tl('batchRemovedOk', { count: result.removed }))
+  }
 }
 
 async function copyCardLink(card: ListCardItem) {
@@ -258,6 +271,8 @@ function jumpToLoginPage() {
           <Button
             size="small"
             :type="wl.selectMode.value ? 'primary' : 'default'"
+            :disabled="wl.batchBusy.value"
+            :title="`${tl('selectMode')} (X)`"
             @click="wl.toggleSelectMode()"
           >
             <template #left>
@@ -268,22 +283,22 @@ function jumpToLoginPage() {
         </template>
       </ListPageHeader>
 
-      <!-- 批量选择工具条 -->
-      <div v-if="wl.selectMode.value" class="lists-batch-bar" role="region" :aria-label="tl('selectMode')">
-        <span class="lists-batch-bar__count">{{ tl('selectedCount', { count: wl.selectedCount.value }) }}</span>
-        <button type="button" class="lists-batch-bar__btn" @click="wl.allSelected.value ? wl.clearSelection() : wl.selectAll()">
-          {{ wl.allSelected.value ? tl('deselectAll') : tl('selectAll') }}
-        </button>
-        <button
-          type="button"
-          class="lists-batch-bar__btn is-danger"
-          :disabled="wl.selectedCount.value === 0 || wl.pending.value"
-          @click="handleRemoveSelected"
-        >
-          {{ tl('batchRemove') }}
-        </button>
-        <span class="lists-batch-bar__hint">{{ tl('watchLaterBatchHint') }}</span>
-      </div>
+      <!-- 批量操作条（与历史 / 收藏同一组件、同一套文案） -->
+      <ListsBatchBar
+        v-if="wl.selectMode.value"
+        :selected-count="wl.selectedCount.value"
+        :all-selected="allSelected"
+        :busy="wl.batchBusy.value"
+        :progress="wl.batchProgress.value"
+        :result="wl.batchResult.value"
+        :action-label="tl('batchRemove')"
+        :action-busy-label="tl('batchRemoving')"
+        :hint="tl('batchHint')"
+        @toggle-all="allSelected ? wl.clearSelection() : wl.selectAll(selectableKeys)"
+        @clear="wl.clearSelection()"
+        @action="handleRemoveSelected"
+        @exit="wl.exitSelectMode()"
+      />
 
       <ListToolbar
         ref="toolbarRef"
@@ -323,8 +338,8 @@ function jumpToLoginPage() {
           :view-mode="viewMode"
           :selectable="wl.selectMode.value"
           :selected-keys="wl.selectedKeys.value"
-          :select-disabled="wl.pending.value"
-          :select-label="tl('selectMode')"
+          :select-disabled="wl.batchBusy.value"
+          :select-label="tl('batchSelectCard')"
           @action="handleCardAction"
           @toggle-select="wl.toggleSelect"
         />

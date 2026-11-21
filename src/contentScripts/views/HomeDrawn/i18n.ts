@@ -41,6 +41,15 @@ export interface HomeDrawnMessages {
   backToTopHint: string
   /** 已加载条数 */
   loadedCount: string
+  /** 继续观看 */
+  continueWatching: string
+  continueWatchingHint: string
+  continueAll: string
+  continueHide: string
+  continueShow: string
+  continueProgress: string
+  continuePrev: string
+  continueNext: string
   /** 诊断信息：接口无「到底」信号，靠上限停止 */
   reachedLimit: string
 }
@@ -68,6 +77,14 @@ const CMN_CN: HomeDrawnMessages = {
   backToTop: '回到顶部',
   backToTopHint: '滚过两屏后出现',
   loadedCount: '已加载 {count} 个视频',
+  continueWatching: '继续观看',
+  continueWatchingHint: '上次看到一半的视频，接着看',
+  continueAll: '全部历史',
+  continueHide: '收起',
+  continueShow: '展开',
+  continueProgress: '已看 {time}',
+  continuePrev: '向前翻',
+  continueNext: '向后翻',
   reachedLimit: '已达到本次会话的加载上限，刷新推荐可重新开始',
 }
 
@@ -94,6 +111,14 @@ const CMN_TW: HomeDrawnMessages = {
   backToTop: '回到頂部',
   backToTopHint: '捲過兩屏後出現',
   loadedCount: '已載入 {count} 個影片',
+  continueWatching: '繼續觀看',
+  continueWatchingHint: '上次看到一半的影片，接著看',
+  continueAll: '全部歷史',
+  continueHide: '收合',
+  continueShow: '展開',
+  continueProgress: '已看 {time}',
+  continuePrev: '往前翻',
+  continueNext: '往後翻',
   reachedLimit: '已達到本次工作階段的載入上限，重新整理推薦可重新開始',
 }
 
@@ -131,6 +156,14 @@ const EN: HomeDrawnMessages = {
   backToTop: 'Back to top',
   backToTopHint: 'Appears after scrolling two screens',
   loadedCount: 'Loaded {count} videos',
+  continueWatching: 'Continue watching',
+  continueWatchingHint: 'Pick up where you left off',
+  continueAll: 'All history',
+  continueHide: 'Collapse',
+  continueShow: 'Expand',
+  continueProgress: '{time} watched',
+  continuePrev: 'Scroll left',
+  continueNext: 'Scroll right',
   reachedLimit: 'Session load limit reached. Refresh the feed to start over',
 }
 

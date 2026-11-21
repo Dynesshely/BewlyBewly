@@ -26,6 +26,7 @@
  * 不额外发请求。
  */
 import type { HistoryApiItem } from './types'
+import type { BatchOutcome } from './useBatchSelection'
 import { computed, ref } from 'vue'
 import { HISTORY_PAGE_SIZE, LIST_SCOPE } from './constants'
 import {
@@ -37,6 +38,7 @@ import {
   setHistoryPaused,
   toErrorMessage,
 } from './fetcher'
+import { useBatchSelection } from './useBatchSelection'
 import { groupByDate, historyToCard, matchesKeyword } from './utils'
 
 export function useHistory() {
@@ -52,7 +54,18 @@ export function useHistory() {
 
   /** 前端过滤词（不请求服务端；需求里历史只要「按日期分组 + 单条删除」） */
   const keyword = ref('')
-  const pending = ref(false)
+  /** 页面级写操作在途（清空 / 暂停记录） */
+  const pendingAction = ref(false)
+
+  /**
+   * 批量选择（与稍后再看 / 收藏共用同一套状态机）。
+   *
+   * 历史页的批量删除是**真实删除**（不可恢复），所以二次确认放在页面层，
+   * 这里只负责逐条串行调 {@link deleteHistoryItem}、统计失败条数。
+   */
+  const selection = useBatchSelection()
+  /** 任一写操作在途（禁用按钮，防重复提交） */
+  const pending = computed(() => selection.busy.value || pendingAction.value)
 
   /** 下一页游标；第一页是 undefined */
   let cursor: { max: number, viewAt: number, business: string } | undefined
@@ -92,6 +105,7 @@ export function useHistory() {
     error.value = ''
     needLogin.value = false
     keyword.value = ''
+    selection.exitSelectMode()
   }
 
   /** 拉一页；isFirst 决定是替换还是追加 */
@@ -177,12 +191,31 @@ export function useHistory() {
     if (!result.ok)
       return result.reason
     items.value = items.value.filter(entry => entry !== item)
+    selection.deselect(key)
     return null
+  }
+
+  /**
+   * 批量删除所选：逐条串行调 delete 接口，边发边更新进度。
+   *
+   * 失败项留在选中集合里（选择模式不退出），页面据此提示「成功 N / 失败 M」并允许重试。
+   */
+  async function removeSelected(): Promise<BatchOutcome> {
+    const keys = [...selection.selectedKeys.value]
+    if (!keys.length) {
+      return {
+        total: 0,
+        removed: 0,
+        failed: 0,
+        failedKeys: [],
+      }
+    }
+    return selection.runBatch(keys, key => removeOne(key))
   }
 
   /** 清空历史 */
   async function clearAll(): Promise<string | null> {
-    pending.value = true
+    pendingAction.value = true
     try {
       const result = await clearHistory()
       if (!result.ok)
@@ -191,16 +224,17 @@ export function useHistory() {
       cursor = undefined
       hasMore.value = false
       keyword.value = ''
+      selection.exitSelectMode()
       return null
     }
     finally {
-      pending.value = false
+      pendingAction.value = false
     }
   }
 
   /** 暂停 / 恢复记录 */
   async function togglePaused(next: boolean): Promise<string | null> {
-    pending.value = true
+    pendingAction.value = true
     try {
       const result = await setHistoryPaused(next)
       if (!result.ok)
@@ -209,7 +243,7 @@ export function useHistory() {
       return null
     }
     finally {
-      pending.value = false
+      pendingAction.value = false
     }
   }
 
@@ -227,11 +261,25 @@ export function useHistory() {
     paused,
     keyword,
     pending,
+    // 批量选择（三页同名同义，页面用 isAllSelected(keys) 判断当前过滤结果是否全选）
+    selectMode: selection.selectMode,
+    selectedKeys: selection.selectedKeys,
+    selectedCount: selection.selectedCount,
+    isAllSelected: selection.isAllSelected,
+    batchBusy: selection.busy,
+    batchProgress: selection.progress,
+    batchResult: selection.lastOutcome,
     load,
     loadMore,
     resetState,
     refreshPausedState,
     removeOne,
+    removeSelected,
+    toggleSelectMode: selection.toggleSelectMode,
+    exitSelectMode: selection.exitSelectMode,
+    toggleSelect: selection.toggleSelect,
+    selectAll: selection.selectAll,
+    clearSelection: selection.clearSelection,
     clearAll,
     togglePaused,
     scope: LIST_SCOPE.history,

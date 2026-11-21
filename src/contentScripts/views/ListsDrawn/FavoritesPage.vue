@@ -45,6 +45,7 @@ import { useListShortcuts } from '../listShared/useListShortcuts'
 import { useListVirtual } from '../listShared/useListVirtual'
 import { copyToClipboard } from '../listShared/utils'
 import FavoriteFolderSidebar from './components/FavoriteFolderSidebar.vue'
+import ListsBatchBar from './components/ListsBatchBar.vue'
 import ListsCardSection from './components/ListsCardSection.vue'
 import ListsErrorState from './components/ListsErrorState.vue'
 import { addToWatchLater } from './fetcher'
@@ -68,6 +69,10 @@ const sortedCards = computed<Array<ListCardItem>>(() => sortListItems(fav.filter
 const sections = computed(() => [
   { key: 'all', label: '', items: sortedCards.value },
 ])
+
+/** 全选范围 = 当前收藏夹过滤后的已加载卡片（切换收藏夹会退出选择） */
+const selectableKeys = computed(() => sortedCards.value.map(card => String(card.key)))
+const allSelected = computed(() => fav.isAllSelected(selectableKeys.value))
 
 const heroCover = computed(() => {
   const cover = fav.folderCover.value
@@ -129,8 +134,10 @@ onMounted(() => {
   void fav.load(userId.value)
 })
 
-// j / k 浏览：翻译成方向键交给全局卡片导航（见 useListsKeyboardNav）
-useListsKeyboardNav()
+// j / k 浏览：翻译成方向键交给全局卡片导航；X 进入 / 退出批量选择（见 useListsKeyboardNav）
+useListsKeyboardNav({
+  onToggleSelect: () => fav.toggleSelectMode(),
+})
 
 useListShortcuts({
   viewMode,
@@ -204,6 +211,25 @@ async function handleUnfavorite(card: ListCardItem) {
     toast.success(tl('favoritesUnfavorited'))
 }
 
+/** 批量取消收藏：二次确认后逐条串行；失败项留在选中集合里，可直接重试 */
+async function handleRemoveSelected() {
+  const count = fav.selectedCount.value
+  if (!count || fav.batchBusy.value)
+    return
+  if (!confirm(tl('favoritesBatchConfirm', { count })))
+    return
+  const result = await fav.removeSelected()
+  if (result.failed > 0) {
+    toast.warning(tl('batchPartial', {
+      ok: result.removed,
+      failed: result.failed,
+    }))
+  }
+  else {
+    toast.success(tl('batchUnfavoritedOk', { count: result.removed }))
+  }
+}
+
 async function copyCardLink(card: ListCardItem) {
   if (!card.copyUrl)
     return
@@ -258,6 +284,18 @@ function jumpToLoginPage() {
             </template>
             {{ tl('favoritesPlayAll') }}
           </Button>
+          <Button
+            size="small"
+            :type="fav.selectMode.value ? 'primary' : 'default'"
+            :disabled="fav.batchBusy.value"
+            :title="`${tl('selectMode')} (X)`"
+            @click="fav.toggleSelectMode()"
+          >
+            <template #left>
+              <div i-tabler:checklist />
+            </template>
+            {{ fav.selectMode.value ? tl('exitSelect') : tl('selectMode') }}
+          </Button>
         </template>
       </ListPageHeader>
 
@@ -279,6 +317,22 @@ function jumpToLoginPage() {
         />
 
         <div class="lists-fav-main">
+          <ListsBatchBar
+            v-if="fav.selectMode.value"
+            :selected-count="fav.selectedCount.value"
+            :all-selected="allSelected"
+            :busy="fav.batchBusy.value"
+            :progress="fav.batchProgress.value"
+            :result="fav.batchResult.value"
+            :action-label="tl('batchUnfavorite')"
+            :action-busy-label="tl('batchUnfavoriting')"
+            :hint="tl('batchHint')"
+            @toggle-all="allSelected ? fav.clearSelection() : fav.selectAll(selectableKeys)"
+            @clear="fav.clearSelection()"
+            @action="handleRemoveSelected"
+            @exit="fav.exitSelectMode()"
+          />
+
           <ListToolbar
             ref="toolbarRef"
             v-model:view-mode="viewMode"
@@ -324,7 +378,12 @@ function jumpToLoginPage() {
               :count="section.items.length"
               :items="section.items"
               :view-mode="viewMode"
+              :selectable="fav.selectMode.value"
+              :selected-keys="fav.selectedKeys.value"
+              :select-disabled="fav.batchBusy.value"
+              :select-label="tl('batchSelectCard')"
               @action="handleCardAction"
+              @toggle-select="fav.toggleSelect"
             />
 
             <div v-if="fav.hasMore.value" class="lists-load-more">

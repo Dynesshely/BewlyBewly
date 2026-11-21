@@ -98,6 +98,10 @@ const shortcuts = computed(() => [
     label: tl('shortcut.toggle_help'),
   },
   {
+    keys: ['X'],
+    label: tl('shortcut.toggle_select'),
+  },
+  {
     keys: ['?'],
     label: tl('shortcut.global_help'),
   },

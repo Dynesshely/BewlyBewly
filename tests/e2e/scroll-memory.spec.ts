@@ -348,6 +348,10 @@ test.describe('滚动位置记忆', () => {
       await scrollListCardToTop(page, before.cards[Math.min(4, before.cards.length - 1)].key, 8)
       await page.waitForTimeout(300)
 
+      // 锚点是滚动事件里 debounce 写进 sessionStorage 的；套件满负荷跑时 300ms 可能不够，
+      // 固定等待会让用例随机红（单独跑必过）。这里轮询到写下为止（最多 6s），
+      // 断言的内容不变，只是不再赌时序。
+      await expect.poll(async () => (await readListState(page)).saved?.key ?? '', { timeout: 6_000 }).not.toBe('')
       const saved = (await readListState(page)).saved
       expect(saved).not.toBeNull()
       const anchorKey = saved?.key ?? ''

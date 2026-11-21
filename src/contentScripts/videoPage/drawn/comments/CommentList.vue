@@ -521,23 +521,28 @@ defineExpose({
   min-height: 0;
 }
 
+/* 第 147 轮：排序做成胶囊分段控件，工具条与列表之间加一条分隔线 */
 .bcd-list__toolbar {
   display: flex;
   flex: 0 0 auto;
   gap: 8px;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px;
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in oklab, var(--bew-fill-1) 70%, transparent);
 }
 
 .bcd-list__sort {
   display: flex;
-  gap: 4px;
+  gap: 2px;
+  padding: 2px;
+  background: var(--bew-fill-1);
+  border-radius: 8px;
 }
 
 .bcd-list__tab {
   height: 24px;
-  padding: 0 8px;
+  padding: 0 10px;
   font-size: 12.5px;
   line-height: 1;
   color: var(--bew-text-2);
@@ -548,12 +553,14 @@ defineExpose({
 }
 
 .bcd-list__tab:hover {
-  background: var(--bew-fill-1);
+  color: var(--bew-text-1);
+  background: color-mix(in oklab, var(--bew-elevated) 70%, transparent);
 }
 
 .bcd-list__tab.is-active {
   color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%)));
-  background: var(--bew-fill-1);
+  background: var(--bew-elevated);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
 }
 
 .bcd-list__spacer {
@@ -725,7 +732,12 @@ defineExpose({
   min-height: 320px;
   overflow: hidden;
   border-radius: var(--bew-radius-sm, 8px);
-  background: var(--bew-fill-1);
+  /*
+   * 第 147 轮：这里原来给了 fill-1 底色，覆盖层透明时会在列表下方露出一整条灰底，
+   * 用户反馈「弹幕列表有一片区域的颜色还在，消不掉」就是它。
+   * 覆盖层自己会画背景（danmakuMove 的 skin），slot 只负责占位，不需要底色。
+   */
+  background: transparent;
 }
 
 /* 搬进来的原生折叠容器：撑满 slot、内部自己滚 */

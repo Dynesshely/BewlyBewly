@@ -1,6 +1,7 @@
 import type { HMRPayload, PluginOption } from 'vite'
 
 import { dirname, join } from 'node:path'
+import process from 'node:process'
 import fs from 'fs-extra'
 
 import { isFirefox, isSafari, isWin, r } from './scripts/utils'
@@ -15,6 +16,12 @@ export function MV3Hmr(): PluginOption {
     apply: 'serve',
     enforce: 'post',
     async configureServer(server) {
+      // ⚠️ vitest 也用 serve 模式启动，会跑下面这段「把模块写进 extension/」的逻辑：
+      // 它把 SSR 变换后的模块写到 `extension/@fs/...node_modules/...`，
+      // 打包时这些垃圾会一起进 zip（第 147 轮实测：117 文件 → 164 文件）。
+      if (process.env.VITEST || process.env.NODE_ENV === 'test')
+        return
+
       const originWsSend: (payload: HMRPayload) => void = server.ws.send
 
       server.ws.send = async function (payload: HMRPayload) {

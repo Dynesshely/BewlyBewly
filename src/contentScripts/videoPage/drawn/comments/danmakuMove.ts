@@ -247,6 +247,76 @@ export interface DanmakuOverlay {
 
 const OVERLAY_ATTR = 'data-bewly-danmaku-overlay'
 
+/**
+ * 第 147 轮：把原生弹幕面板的配色接到我们的主题上。
+ *
+ * 真机问题：覆盖层显示后，面板仍是 B 站原生皮肤 —— 折叠条 `#f1f2f3`、列表体纯白、
+ * 表头白底。浅色主题下像一块没擦干净的灰白贴片，深色主题下直接是刺眼的白块
+ * （用户反馈「有一片区域的颜色还在，消不掉」）。
+ *
+ * 做法：只对覆盖层子树覆盖 **背景 / 边框 / 文字色**，不动尺寸与结构
+ * （better-scroll 的尺寸链前面几轮已经调稳，这里不碰）。
+ */
+const SKIN_STYLE_ID = 'bewly-danmaku-overlay-skin'
+const SKIN_CSS = `
+[data-bewly-danmaku-overlay] .bui-collapse-header,
+[data-bewly-danmaku-overlay] .bui-collapse-body,
+[data-bewly-danmaku-overlay] .bpx-player-dm-function,
+[data-bewly-danmaku-overlay] .bpx-player-dm-wrap,
+[data-bewly-danmaku-overlay] .bpx-player-dm-container,
+[data-bewly-danmaku-overlay] .bui-dropdown-wrap,
+[data-bewly-danmaku-overlay] .bui-area {
+  background: transparent !important;
+}
+[data-bewly-danmaku-overlay] .bui-collapse-header {
+  color: var(--bew-text-1) !important;
+  background: var(--bew-fill-1) !important;
+  border-bottom: 1px solid var(--bew-border-color) !important;
+  border-radius: 10px 10px 0 0 !important;
+}
+[data-bewly-danmaku-overlay] .bui-collapse-header * {
+  color: var(--bew-text-2) !important;
+}
+[data-bewly-danmaku-overlay] .bui-collapse-body {
+  border-radius: 0 0 10px 10px !important;
+}
+[data-bewly-danmaku-overlay] .bpx-player-dm-function {
+  color: var(--bew-text-3) !important;
+  border-bottom: 1px solid var(--bew-border-color) !important;
+}
+[data-bewly-danmaku-overlay] .bpx-player-dm-wrap,
+[data-bewly-danmaku-overlay] .bpx-player-dm-container {
+  color: var(--bew-text-1) !important;
+}
+[data-bewly-danmaku-overlay] .bpx-player-dm-wrap li,
+[data-bewly-danmaku-overlay] .bpx-player-dm-wrap li *,
+[data-bewly-danmaku-overlay] .bpx-player-dm-container li,
+[data-bewly-danmaku-overlay] .bpx-player-dm-container li * {
+  color: var(--bew-text-2) !important;
+}
+[data-bewly-danmaku-overlay] .bpx-player-dm-wrap li,
+[data-bewly-danmaku-overlay] .bpx-player-dm-container li {
+  border-bottom: 1px solid color-mix(in oklab, var(--bew-border-color) 45%, transparent) !important;
+}
+[data-bewly-danmaku-overlay] .bpx-player-dm-wrap li:hover,
+[data-bewly-danmaku-overlay] .bpx-player-dm-container li:hover {
+  background: var(--bew-fill-1) !important;
+}
+[data-bewly-danmaku-overlay] .bui-dropdown-display,
+[data-bewly-danmaku-overlay] .bui-dropdown-name {
+  color: var(--bew-text-2) !important;
+}
+`
+
+function ensureOverlaySkin(): void {
+  if (document.getElementById(SKIN_STYLE_ID))
+    return
+  const style = document.createElement('style')
+  style.id = SKIN_STYLE_ID
+  style.textContent = SKIN_CSS
+  document.head.appendChild(style)
+}
+
 export function createDanmakuOverlay(): DanmakuOverlay | null {
   const wrap = findDanmakuWrap()
   if (!wrap)
@@ -278,6 +348,8 @@ export function createDanmakuOverlay(): DanmakuOverlay | null {
       svg.style.setProperty('max-height', '16px', 'important')
     }
   }
+
+  ensureOverlaySkin()
 
   let shown = false
   const prevStyle = {

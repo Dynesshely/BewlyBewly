@@ -742,7 +742,8 @@ defineExpose({ navigateTo })
       <div
         v-if="show"
         :pos="`absolute ${headerShow ? 'top-$bew-top-bar-height' : 'top-0'} left-0`" of-hidden bg="$bew-bg"
-        rounded="t-$bew-radius" w-full h-full
+        rounded="t-$bew-radius" w-full
+        :style="{ height: headerShow ? 'calc(100% - var(--bew-top-bar-height))' : '100%' }"
       >
         <Transition name="fade">
           <iframe

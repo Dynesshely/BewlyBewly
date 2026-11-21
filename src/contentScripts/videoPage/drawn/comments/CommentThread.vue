@@ -211,12 +211,23 @@ function loadMoreReplies(): void {
 </template>
 
 <style scoped>
+/* 第 147 轮：评论区排版 —— 更大的呼吸感、悬停反馈、楼中楼不再是一整块灰底 */
 .bcd-thread {
   display: flex;
   gap: 12px;
   align-items: flex-start;
-  padding: 12px 4px;
-  border-bottom: 1px solid var(--bew-fill-1);
+  padding: 14px 6px;
+  border-bottom: 1px solid color-mix(in oklab, var(--bew-fill-1) 80%, transparent);
+  border-radius: 8px;
+  transition: background-color 0.15s ease;
+}
+
+.bcd-thread:hover {
+  background: color-mix(in oklab, var(--bew-fill-1) 55%, transparent);
+}
+
+.bcd-thread:last-child {
+  border-bottom: 0;
 }
 
 .bcd-thread.is-up {
@@ -227,8 +238,8 @@ function loadMoreReplies(): void {
   display: grid;
   flex: 0 0 auto;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   overflow: hidden;
   font-size: 13px;
   color: var(--bew-text-3);
@@ -253,7 +264,7 @@ function loadMoreReplies(): void {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   min-width: 0;
 }
 
@@ -267,7 +278,7 @@ function loadMoreReplies(): void {
 .bcd-thread__name {
   max-width: 100%;
   overflow: hidden;
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--bew-text-2);
   text-overflow: ellipsis;
@@ -298,7 +309,7 @@ function loadMoreReplies(): void {
 
 .bcd-thread__text {
   font-size: 14px;
-  line-height: 1.65;
+  line-height: 1.72;
   color: var(--bew-text-1);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -384,20 +395,24 @@ function loadMoreReplies(): void {
 .bcd-thread__replies {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  margin: 2px 0 0;
+  gap: 6px;
+  padding: 8px 10px;
+  margin: 4px 0 0;
   font-size: 12.5px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--bew-text-2);
   list-style: none;
-  background: var(--bew-fill-1);
-  border-radius: 6px;
+  width: fit-content;
+  max-width: 100%;
+  background: color-mix(in oklab, var(--bew-fill-1) 70%, transparent);
+  border-left: 2px solid color-mix(in oklab, var(--bew-theme-color, #00a1d6) 32%, transparent);
+  border-radius: 0 8px 8px 0;
 }
 
 .bcd-thread__replies--expanded {
-  padding: 0;
+  padding: 2px 0 2px 10px;
   background: transparent;
+  border-left: 2px solid color-mix(in oklab, var(--bew-fill-2) 85%, transparent);
 }
 
 .bcd-thread__reply-name {
@@ -435,6 +450,7 @@ function loadMoreReplies(): void {
   align-self: flex-start;
   padding: 0 !important;
   font-size: 12px;
+  font-weight: 500;
   line-height: 1.6;
   color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%))) !important;
   cursor: pointer;

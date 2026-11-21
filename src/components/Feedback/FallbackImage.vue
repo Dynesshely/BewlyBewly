@@ -56,9 +56,10 @@ const fallbackLabel = computed(() => props.ariaLabel || kindLabels.value[props.k
 
 <style scoped lang="scss">
 .bewly-image-fallback {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   align-items: center;
   justify-content: center;
   width: 100%;
@@ -67,39 +68,86 @@ const fallbackLabel = computed(() => props.ariaLabel || kindLabels.value[props.k
   overflow: hidden;
   color: var(--bew-text-3);
   text-align: center;
-  /* 虚线边框 + 半透明底：与「图片」明显区分，又不喧宾夺主 */
-  background: var(--bew-fill-2);
-  border: 1px dashed var(--bew-border-color);
+  /* 柔和渐变 + 主题色微光：空图位不再是一块生硬的灰底或虚线框 */
+  background:
+    radial-gradient(
+      120% 90% at 18% 0%,
+      color-mix(in oklab, var(--bew-theme-color-60) 12%, transparent),
+      transparent 62%
+    ),
+    linear-gradient(160deg, var(--bew-fill-1), var(--bew-fill-2));
+  border: 1px solid color-mix(in oklab, var(--bew-border-color) 55%, transparent);
   border-radius: inherit;
 }
 
+/* 斜向柔光，给大面积占位一点材质感（纯装饰，不响应交互） */
+.bewly-image-fallback::after {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  content: "";
+  background: linear-gradient(
+    115deg,
+    transparent 38%,
+    color-mix(in oklab, var(--bew-text-1) 4%, transparent) 50%,
+    transparent 62%
+  );
+}
+
 .bewly-image-fallback__icon {
-  font-size: 24px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  font-size: 20px;
   line-height: 1;
+  color: var(--bew-text-2);
+  background: color-mix(in oklab, var(--bew-bg) 62%, transparent);
+  border-radius: 50%;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 10%);
 }
 
 .bewly-image-fallback.is-avatar .bewly-image-fallback__icon {
-  font-size: 16px;
+  width: 26px;
+  height: 26px;
+  font-size: 14px;
 }
 
 .bewly-image-fallback.has-text .bewly-image-fallback__icon {
-  font-size: 20px;
+  width: 34px;
+  height: 34px;
+  margin-bottom: 2px;
+  font-size: 17px;
 }
 
 .bewly-image-fallback__text {
-  max-width: 90%;
+  display: -webkit-box;
+  max-width: 82%;
   overflow: hidden;
-  font-size: 11px;
-  line-height: 1.4;
-  color: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.45;
+  color: var(--bew-text-2);
   text-overflow: ellipsis;
-  white-space: nowrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
-/* #region 暗色：虚线边框与图标抬一档（--bew-text-3 在暗色下只有约 4.5:1，图标按 3:1 也偏临界） */
+/* 小尺寸（头像、列表缩略图）收紧留白 */
+.bewly-image-fallback:not(.has-text) .bewly-image-fallback__icon {
+  box-shadow: none;
+}
+
+/* #region 暗色：图标与文字抬一档 */
 .dark .bewly-image-fallback {
   color: var(--bew-text-2);
-  border-color: var(--bew-text-4);
+  border-color: color-mix(in oklab, var(--bew-text-4) 70%, transparent);
+}
+
+.dark .bewly-image-fallback__icon {
+  background: color-mix(in oklab, var(--bew-bg) 45%, transparent);
 }
 
 /* #region 高对比度 / 强制颜色 */
@@ -114,7 +162,13 @@ const fallbackLabel = computed(() => props.ariaLabel || kindLabels.value[props.k
   .bewly-image-fallback {
     color: CanvasText;
     background: Canvas;
-    border: 1px dashed CanvasText;
+    border: 1px solid CanvasText;
+  }
+
+  .bewly-image-fallback__icon {
+    background: Canvas;
+    border: 1px solid CanvasText;
+    box-shadow: none;
   }
 }
 /* #endregion */

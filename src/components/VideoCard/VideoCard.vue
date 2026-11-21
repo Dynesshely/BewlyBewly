@@ -594,6 +594,34 @@ provide('getVideoType', () => props.type!)
   aspect-ratio: 16 / 9;
 }
 
+/* #region 第 145 轮：封面悬停微缩放 —— 卡片有了"活着"的反馈，又不打扰阅读 */
+.vertical-card-cover,
+.horizontal-card-cover {
+  overflow: hidden;
+}
+
+:deep(.bewly-picture) {
+  transition: transform 0.45s cubic-bezier(0.22, 0.61, 0.36, 1);
+  will-change: transform;
+}
+
+.group:hover :deep(.bewly-picture),
+.group:focus-within :deep(.bewly-picture) {
+  transform: scale(1.03);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :deep(.bewly-picture) {
+    transition: none;
+  }
+
+  .group:hover :deep(.bewly-picture),
+  .group:focus-within :deep(.bewly-picture) {
+    transform: none;
+  }
+}
+/* #endregion */
+
 .more-active {
   --uno: "opacity-100";
 }

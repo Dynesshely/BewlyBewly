@@ -330,45 +330,66 @@ export async function stubBackgroundJson(
 }
 
 /**
- * 在 **browser context 层**给接口做 JSON 桩（第 111 轮）。
+ * 在 **page 层**给接口做 JSON 桩。
  *
  * 为什么需要它：`stubBackgroundJson` 替换的是 service worker 的 fetch，
  * 只能拦住「经 background 发起」的请求。而从第 100 轮起，新页面的自绘模块
  * （Space/Search/Message/Dynamic/Home/ListsDrawn）都在 **content script 里直接 fetch**
- * （走 `wbiGet`），不经过 background —— 那种桩对它们完全无效，
- * 导致依赖桩的用例（list-offscreen / favorites / scroll-memory / feedback-states）超时。
+ * （走 `wbiGet`），不经过 background —— 那种桩对它们完全无效。
+ * page.route 拦的是这一层的网络请求，isolated world 里发出的请求同样经过它。
  *
- * context.route 拦的是网络层，isolated world 里发出的请求同样经过这一层。
+ * # 为什么必须是 page.route，而不是 context.route（第 145 轮修复）
+ *
+ * Playwright 的匹配顺序是「后注册先执行」，且 **page.route 的优先级高于 context.route**：
+ * `openHomeFixture` 已经用 page.route 注册了一个通配 handler（负责用本地快照响应文档请求），
+ * 它跑在前面。于是 context.route 注册的桩**永远轮不到**，请求真的打到了 B 站。
+ * 真机证据：给 /x/web-interface/history/cursor 配桩后，响应体仍是 B 站返回的 code:-400。
+ *
+ * 现在改成 page.route：它比 fixture 的 handler 后注册，因此**先执行**；
+ * 命中的 URL 直接 fulfill，未命中的用 `route.fallback()` 交还给 fixture 的 handler
+ * （它负责 document 快照与放行）。注意**不能**用 `route.continue()` 兜底 ——
+ * 那会直接打到网络，跳过 fixture 的 handler，首页快照就失效了。
+ *
+ * 每个用例只影响自己创建的 page，不会干扰并发用例。
  */
-export async function stubContextJson(
-  context: BrowserContext,
-  rules: Array<{ match: string, body: unknown, status?: number }>,
+export interface JsonStubRule {
+  /** 命中条件：请求 URL 包含该字符串 */
+  match: string
+  /** 响应体；传函数时按请求 URL 现算（有状态桩：新建收藏夹后列表要 +1） */
+  body: unknown | ((requestUrl: string) => unknown)
+  status?: number
+}
+
+export async function stubPageJson(
+  page: Page,
+  rules: JsonStubRule[],
 ): Promise<void> {
-  /**
-   * 已知限制（第 137 轮诊断确认）：
-   *
-   * Playwright 里 page.route 的优先级高于 context.route。
-   * openHomeFixture 用的是 page.route 注册的通配 handler，它对不认识的 URL 调
-   * route.continue()，请求就此发出，后面注册的 context.route handler 完全轮不到。
-   *
-   * 真机证据：给 /x/web-interface/history/cursor 配了 stub 之后，响应体仍然是
-   * B 站返回的 code:-400 请求错误，说明 stub 从未生效。
-   *
-   * 要修得在调用侧先 page.unroute 再 stub —— 但那样会连带清掉首页 fixture 自己的拦截，
-   * 全量并发下会让别的用例失去 fixture。所以这里先保持现状 + 文档化。
-   */
-  await context.route('**/*', async (route) => {
+  await page.route('**/*', async (route) => {
     const url = route.request().url()
     const rule = rules.find(item => url.includes(item.match))
     if (rule) {
+      const payload = typeof rule.body === 'function'
+        ? (rule.body as (requestUrl: string) => unknown)(url)
+        : rule.body
+      // 列表页的接口是 **跨域** 请求（页面 www.bilibili.com → api.bilibili.com），
+      // 且 fetch 带 credentials: 'include'，所以 fulfill 必须补 CORS 头：
+      // 凭证请求不接受 ACAO: *，要回显请求的 Origin 并声明 credentials。
+      const origin = route.request().headers().origin
       await route.fulfill({
         status: rule.status ?? 200,
         contentType: 'application/json',
-        body: JSON.stringify(rule.body),
+        headers: origin
+          ? {
+              'access-control-allow-origin': origin,
+              'access-control-allow-credentials': 'true',
+            }
+          : {},
+        body: JSON.stringify(payload),
       })
       return
     }
-    await route.continue()
+    // 交还给先前注册的 handler（openHomeFixture 的文档快照 + 放行）
+    await route.fallback()
   })
 }
 

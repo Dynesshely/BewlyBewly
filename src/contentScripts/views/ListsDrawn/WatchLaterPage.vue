@@ -43,6 +43,7 @@ import { copyToClipboard } from '../listShared/utils'
 import ListsCardSection from './components/ListsCardSection.vue'
 import ListsErrorState from './components/ListsErrorState.vue'
 import { useListsI18n } from './i18n'
+import { useListsKeyboardNav } from './useListsKeyboardNav'
 import { useWatchLater } from './useWatchLater'
 import '../listShared/styles/listPage.scss'
 import './styles/listsDrawn.scss'
@@ -117,6 +118,9 @@ const emptyState = computed(() => {
 onMounted(() => {
   void wl.load()
 })
+
+// j / k 浏览：翻译成方向键交给全局卡片导航（见 useListsKeyboardNav）
+useListsKeyboardNav()
 
 useListShortcuts({
   viewMode,

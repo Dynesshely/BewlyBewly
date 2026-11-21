@@ -50,6 +50,7 @@ import ListsErrorState from './components/ListsErrorState.vue'
 import { addToWatchLater } from './fetcher'
 import { useListsI18n } from './i18n'
 import { useFavorites } from './useFavorites'
+import { useListsKeyboardNav } from './useListsKeyboardNav'
 import '../listShared/styles/listPage.scss'
 import './styles/listsDrawn.scss'
 
@@ -127,6 +128,9 @@ const sidebarLabels = computed(() => ({
 onMounted(() => {
   void fav.load(userId.value)
 })
+
+// j / k 浏览：翻译成方向键交给全局卡片导航（见 useListsKeyboardNav）
+useListsKeyboardNav()
 
 useListShortcuts({
   viewMode,

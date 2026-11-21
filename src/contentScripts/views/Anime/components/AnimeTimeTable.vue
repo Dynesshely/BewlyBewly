@@ -348,6 +348,7 @@ function episodeThumb(episode: Episode) {
             decoding="async"
             fetchpriority="high"
             fallback-kind="video"
+            :fallback-text="heroEpisode.title"
             aspect="16 / 9"
             class="block w-full"
           />
@@ -752,6 +753,39 @@ function episodeThumb(episode: Episode) {
   overflow: hidden;
   border-radius: 12px;
   background: var(--bew-skeleton);
+
+  /* 第 145 轮：番剧主推经常没有封面（时间轴接口不给 ep_cover），
+     兜底块放大到主推尺寸后不能还是一副"小图标占位"的样子 */
+  :deep(.bewly-image-fallback) {
+    gap: 12px;
+    background:
+      radial-gradient(
+        120% 80% at 50% 0%,
+        color-mix(in oklab, var(--bew-theme-color) 34%, transparent),
+        transparent 66%
+      ),
+      linear-gradient(
+        160deg,
+        color-mix(in oklab, var(--bew-theme-color-60) 34%, var(--bew-fill-2)),
+        color-mix(in oklab, var(--bew-theme-color-60) 14%, var(--bew-fill-2))
+      );
+    border-color: color-mix(in oklab, var(--bew-theme-color-60) 30%, var(--bew-border-color));
+  }
+
+  :deep(.bewly-image-fallback__icon) {
+    width: 64px;
+    height: 64px;
+    font-size: 30px;
+    background: color-mix(in oklab, var(--bew-bg) 55%, transparent);
+  }
+
+  :deep(.bewly-image-fallback__text) {
+    max-width: 72%;
+    font-size: 15px;
+    line-height: 1.5;
+    color: var(--bew-text-1);
+    -webkit-line-clamp: 3;
+  }
 
   img {
     display: block;

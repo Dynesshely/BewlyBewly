@@ -105,9 +105,12 @@ const pages = {
   [AppPage.Home]: defineAsyncComponent(() => import('./Home/Home.vue')),
   [AppPage.Search]: defineAsyncComponent(() => import('./Search/Search.vue')),
   [AppPage.Anime]: defineAsyncComponent(() => import('./Anime/Anime.vue')),
-  [AppPage.History]: defineAsyncComponent(() => import('./History/History.vue')),
-  [AppPage.WatchLater]: defineAsyncComponent(() => import('./WatchLater/WatchLater.vue')),
-  [AppPage.Favorites]: defineAsyncComponent(() => import('./Favorites/Favorites.vue')),
+  // 第 145 轮：三个列表页接通「API 拉取 + 完全自绘」的新实现（ListsDrawn）。
+  // 旧实现（History/WatchLater/Favorites）保留在仓库里但不再挂载：它们卡的 3D 翻转态
+  // 在真机上是「单卡巨大 + 右侧裁切 + 整页空白」，新实现已在真机验证过。
+  [AppPage.History]: defineAsyncComponent(() => import('./ListsDrawn/HistoryPage.vue')),
+  [AppPage.WatchLater]: defineAsyncComponent(() => import('./ListsDrawn/WatchLaterPage.vue')),
+  [AppPage.Favorites]: defineAsyncComponent(() => import('./ListsDrawn/FavoritesPage.vue')),
   [AppPage.Moments]: defineAsyncComponent(() => import('./Moments/Moments.vue')),
 }
 const mainAppRef = ref<HTMLElement>() as Ref<HTMLElement>

@@ -317,6 +317,9 @@ export function createDanmakuOverlay(): DanmakuOverlay | null {
       shown = true
       // 先展开，否则 fixed 上去是空白的折叠条
       expandDanmaku(wrap)
+      // 第 145 轮：hide() 会把容器藏到视口外，这里必须把可见性恢复回来
+      wrap.style.removeProperty('visibility')
+      wrap.style.removeProperty('pointer-events')
       sync(slot)
       raf = window.requestAnimationFrame(loop)
     },
@@ -328,20 +331,22 @@ export function createDanmakuOverlay(): DanmakuOverlay | null {
         raf = 0
       }
       wrap.removeAttribute(OVERLAY_ATTR)
-      wrap.style.setProperty('position', prevStyle.position || 'static', 'important')
-      const restoreList: Array<[string, string]> = [
-        ['top', prevStyle.top],
-        ['left', prevStyle.left],
-        ['width', prevStyle.width],
-        ['height', prevStyle.height],
-        ['z-index', prevStyle.zIndex],
-      ]
-      for (const [key, value] of restoreList) {
-        if (value)
-          wrap.style.setProperty(key, value, 'important')
-        else
-          wrap.style.removeProperty(key)
-      }
+      /**
+       * 第 145 轮：**不再恢复成文档流里的 static**。
+       *
+       * 真机问题：切回「评论」标签后，原生折叠条「弹幕列表 ⋮」会重新落回评论区底部，
+       * 在评论输入框下方常驻一条 91×23 的空条，既挤占空间又像是渲染残留。
+       * 现在统一收进「fixed + 视口外 + visibility:hidden」：容器仍在 DOM、尺寸环境不变
+       * （better-scroll 依赖它），但既不占位也不可见；show() 时再恢复。
+       */
+      wrap.style.setProperty('position', 'fixed', 'important')
+      wrap.style.setProperty('left', prevStyle.left || '-20000px', 'important')
+      wrap.style.setProperty('top', prevStyle.top || '0px', 'important')
+      wrap.style.setProperty('width', prevStyle.width || '1px', 'important')
+      wrap.style.setProperty('height', prevStyle.height || '1px', 'important')
+      wrap.style.setProperty('visibility', 'hidden', 'important')
+      wrap.style.setProperty('pointer-events', 'none', 'important')
+      wrap.style.setProperty('z-index', '-1', 'important')
     },
     destroy: () => {
       if (raf) {

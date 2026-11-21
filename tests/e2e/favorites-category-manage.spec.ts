@@ -8,19 +8,20 @@ import {
   openHomeFixture,
   seedFakeLoginCookies,
   skipIfExtensionMissing,
-  waitForServiceWorker,
+  stubPageJson,
   waitForStableCardCount,
 } from './utils'
 
 /**
- * 第 21 轮：收藏页收藏夹管理（新建）的 stub e2e。
+ * 收藏页收藏夹管理（新建）+ 窄屏布局的 stub e2e。
  *
- * 收藏页需要登录态 + 真实收藏接口，这里：
- * - 伪造登录 cookie（bili_jct / DedeUserID）；
- * - 在 background service worker 的 fetch 上做「有状态」桩：
- *   getFavoriteCategories 返回内存里的收藏夹数组、createFavoriteFolder 追加一条（或按开关返回 -500）、
- *   getFavoriteResources 返回空列表；
- * - 断言：新建成功后胶囊数量 +1 且新夹被选中；创建失败时出现 toast 且胶囊数量不变。
+ * 第 145 轮：收藏页换成 ListsDrawn 自绘实现（左侧收藏夹列表 + 右侧卡片网格），
+ * 旧用例断言的是胶囊行（.bewly-list-chip），且接口桩打在 background service worker 上。
+ * 新实现直接在 content script 里 fetch，SW 桩完全拦不到 —— 因此这里：
+ *
+ * - 接口桩改用 `stubPageJson`（page.route，后注册先执行，能覆盖 fixture 的通配 handler）；
+ * - 断言改成侧栏语义：`.lists-fav-side__item` 数量、`.lists-fav-side__link.is-active`；
+ * - 窄屏用例从「胶囊单行」改成「侧栏横排 + 网格 2 列 + 无横向溢出」，测试意图不降级。
  */
 /** 新建的收藏夹标题（中英共用，断言时不依赖界面语言） */
 const CREATED_FOLDER_TITLE = 'E2E New Folder'
@@ -33,19 +34,120 @@ const FOLDER_LIST_API = '/x/v3/fav/folder/created/list-all'
 const FOLDER_ADD_API = '/x/v3/fav/folder/add'
 const RESOURCE_LIST_API = '/x/v3/fav/resource/list'
 
-/** 只统计胶囊本身（排除行末「+ 新建收藏夹」按钮） */
-function chipCount(page: Page): Promise<number> {
-  return page.evaluate(() => document.querySelector('#bewly')?.shadowRoot?.querySelectorAll('.bewly-list-chip-wrap .bewly-list-chip').length ?? 0)
+interface FavFolder {
+  id: number
+  title: string
+  attr: number
+  media_count: number
+  fav_state: number
+  fid: number
 }
 
-function activeChipTitle(page: Page): Promise<string> {
+/** 只统计收藏夹本身（侧栏里的每一行） */
+function folderCount(page: Page): Promise<number> {
+  return page.evaluate(() => document.querySelector('#bewly')?.shadowRoot?.querySelectorAll('.lists-fav-side__item').length ?? 0)
+}
+
+/** 当前选中的收藏夹标题（侧栏高亮项） */
+function activeFolderTitle(page: Page): Promise<string> {
   return page.evaluate(() => {
-    const active = document.querySelector('#bewly')?.shadowRoot?.querySelector('.bewly-list-chip-wrap .bewly-list-chip.is-active')
+    const active = document.querySelector('#bewly')?.shadowRoot?.querySelector('.lists-fav-side__link.is-active')
     return active?.textContent?.trim() ?? ''
   })
 }
 
-/** 打开收藏页并注入有状态桩；createFails 控制新建是否失败 */
+interface FavoritesStubState {
+  folders: FavFolder[]
+  createFails: boolean
+  /** 当前收藏夹要返回的媒体（按 media_id 索引；缺省为空夹） */
+  medias: Record<number, unknown[]>
+  nextId: number
+}
+
+function initialFolders(): FavFolder[] {
+  return [
+    {
+      id: 1001,
+      title: 'E2E 收藏夹 A',
+      attr: 0,
+      media_count: 1,
+      fav_state: 0,
+      fid: 1001,
+    },
+    {
+      id: 1002,
+      title: 'E2E 收藏夹 B',
+      attr: 0,
+      media_count: 0,
+      fav_state: 0,
+      fid: 1002,
+    },
+  ]
+}
+
+/**
+ * 收藏接口的**有状态** page 桩：
+ * - list-all 返回内存里的收藏夹数组；
+ * - add 追加一条（或按开关返回 -500）；
+ * - resource/list 按 media_id 返回预置媒体。
+ */
+async function installFavoritesStub(page: Page, state: FavoritesStubState): Promise<void> {
+  await stubPageJson(page, [
+    {
+      match: FOLDER_LIST_API,
+      body: () => ({
+        code: 0,
+        message: '0',
+        data: { list: state.folders, count: state.folders.length },
+      }),
+    },
+    {
+      match: FOLDER_ADD_API,
+      body: () => {
+        if (state.createFails)
+          return { code: -500, message: 'E2E 创建失败', data: null }
+        const id = state.nextId++
+        const folder: FavFolder = {
+          id,
+          title: CREATED_FOLDER_TITLE,
+          attr: 0,
+          media_count: 0,
+          fav_state: 0,
+          fid: id,
+        }
+        state.folders.push(folder)
+        return { code: 0, message: '0', data: folder }
+      },
+    },
+    {
+      match: RESOURCE_LIST_API,
+      body: (requestUrl: string) => {
+        const mediaId = Number(new URL(requestUrl).searchParams.get('media_id')) || 0
+        const folder = state.folders.find(item => item.id === mediaId)
+        const medias = state.medias[mediaId] ?? []
+        return {
+          code: 0,
+          message: '0',
+          data: {
+            info: {
+              id: mediaId,
+              cover: '',
+              title: folder?.title ?? '',
+              media_count: folder?.media_count ?? medias.length,
+            },
+            // 真机空收藏夹是 null（不是 []）
+            medias: medias.length > 0
+              ? medias
+              : null,
+            has_more: false,
+          },
+        }
+      },
+    },
+  ])
+}
+
+/** 打开收藏页并装好有状态桩；createFails 控制新建是否失败 */
 async function setupFavorites(fails: boolean) {
   const context = await launchExtension()
   await seedFakeLoginCookies(context)
@@ -53,103 +155,24 @@ async function setupFavorites(fails: boolean) {
   await openHomeFixture(page, { minCards: 1 })
   await waitForStableCardCount(page, 2)
 
-  const worker = await waitForServiceWorker(context)
-  await worker.evaluate((apis) => {
-    const scope = globalThis as unknown as {
-      __e2eFav?: { folders: Array<Record<string, unknown>>, createFails: boolean }
-      __e2eFavOriginalFetch?: typeof fetch
-      fetch: typeof fetch
-    }
-    scope.__e2eFav = {
-      folders: [
-        {
-          id: 1001,
-          title: 'E2E 收藏夹 A',
-          attr: 0,
-          media_count: 1,
-          fav_state: 0,
-          fid: 1001,
-        },
-        {
-          id: 1002,
-          title: 'E2E 收藏夹 B',
-          attr: 0,
-          media_count: 0,
-          fav_state: 0,
-          fid: 1002,
-        },
-      ],
-      createFails: false,
-    }
-    scope.__e2eFavOriginalFetch = scope.fetch
-    const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), {
-      status,
-      headers: { 'content-type': 'application/json' },
-    })
-
-    scope.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-      const url = typeof input === 'string'
-        ? input
-        : (input instanceof URL
-            ? input.toString()
-            : input.url)
-      const state = scope.__e2eFav!
-
-      if (url.includes(apis.folderList)) {
-        return Promise.resolve(json({
-          code: 0,
-          message: '0',
-          data: { list: state.folders, count: state.folders.length },
-        }))
-      }
-      if (url.includes(apis.resourceList)) {
-        return Promise.resolve(json({
-          code: 0,
-          message: '0',
-          data: {
-            info: { id: 0, cover: '', title: '' },
-            medias: undefined,
-          },
-        }))
-      }
-      if (url.includes(apis.folderAdd)) {
-        if (state.createFails)
-          return Promise.resolve(json({ code: -500, message: 'E2E 创建失败', data: null }))
-        const folder = {
-          id: 1000 + state.folders.length + 1,
-          title: 'E2E New Folder',
-          attr: 0,
-          media_count: 0,
-          fav_state: 0,
-          fid: 1000 + state.folders.length + 1,
-        }
-        state.folders.push(folder)
-        return Promise.resolve(json({ code: 0, message: '0', data: folder }))
-      }
-      return scope.__e2eFavOriginalFetch!(input as RequestInfo, init)
-    }) as typeof fetch
-  }, { folderList: FOLDER_LIST_API, resourceList: RESOURCE_LIST_API, folderAdd: FOLDER_ADD_API })
-
-  if (fails) {
-    await worker.evaluate(() => {
-      (globalThis as unknown as { __e2eFav: { createFails: boolean } }).__e2eFav.createFails = true
-    })
+  const state: FavoritesStubState = {
+    folders: initialFolders(),
+    createFails: fails,
+    medias: {},
+    nextId: 1003,
   }
+  await installFavoritesStub(page, state)
 
   await clickDockItem(page, /favorites|收藏/i)
-  // 收藏页首屏需要先拉收藏夹列表（SW 桩）+ 默认收藏夹内容，给足超时
-  await expect.poll(() => chipCount(page), { timeout: 45_000 }).toBe(2)
-  return { context, page }
+  // 收藏页首屏需要先拉收藏夹列表 + 默认收藏夹内容，给足超时
+  await expect.poll(() => folderCount(page), { timeout: 45_000 }).toBe(2)
+  return { context, page, state }
 }
 
-/** 打开「+ 新建收藏夹」并提交标题 */
+/** 点「+ 新建收藏夹」、输入标题并回车提交 */
 async function submitCreate(page: Page, title: string): Promise<void> {
-  await page.locator('#bewly').evaluate((host) => {
-    const root = (host as HTMLElement).shadowRoot
-    const trigger = root?.querySelector('.bewly-list-chip.is-create') as HTMLElement | null
-    trigger?.click()
-  })
-  const input = page.locator('.bewly-list-chip__input').first()
+  await page.locator('.lists-fav-side__add').click()
+  const input = page.locator('.lists-fav-side__create input')
   await expect(input).toBeVisible({ timeout: 15_000 })
   await input.fill(title, { timeout: 15_000 })
   await input.press('Enter')
@@ -158,7 +181,7 @@ async function submitCreate(page: Page, title: string): Promise<void> {
 test.describe('收藏页收藏夹管理', () => {
   skipIfExtensionMissing()
 
-  test('新建收藏夹成功后胶囊 +1 并选中新夹', async () => {
+  test('新建收藏夹成功后侧栏 +1 并选中新夹', async () => {
     test.setTimeout(180_000)
     const { context, page } = await setupFavorites(false)
 
@@ -168,9 +191,9 @@ test.describe('收藏页收藏夹管理', () => {
       // 文案跟随界面语言（CI 默认英文），用双语正则匹配
       await expect(page.locator('.Vue-Toastification__toast', { hasText: CREATE_OK_RE }))
         .toHaveCount(1, { timeout: 20_000 })
-      await expect.poll(() => chipCount(page), { timeout: 45_000 }).toBe(3)
+      await expect.poll(() => folderCount(page), { timeout: 45_000 }).toBe(3)
       // 选中态由新夹标题判断；标题是测试自己写的英文，与界面语言无关
-      await expect.poll(() => activeChipTitle(page), { timeout: 15_000 })
+      await expect.poll(() => activeFolderTitle(page), { timeout: 15_000 })
         .toContain(CREATED_FOLDER_TITLE)
     }
     finally {
@@ -178,7 +201,7 @@ test.describe('收藏页收藏夹管理', () => {
     }
   })
 
-  test('新建收藏夹失败时出现 toast 且胶囊数量不变', async () => {
+  test('新建收藏夹失败时出现 toast 且侧栏数量不变', async () => {
     test.setTimeout(180_000)
     const { context, page } = await setupFavorites(true)
 
@@ -187,8 +210,8 @@ test.describe('收藏页收藏夹管理', () => {
 
       await expect(page.locator('.Vue-Toastification__toast', { hasText: CREATE_FAIL_RE }))
         .toHaveCount(1, { timeout: 20_000 })
-      // 失败时不能新增胶囊；用轮询兜住「失败后短暂重渲染」的场景
-      await expect.poll(() => chipCount(page), { timeout: 15_000 }).toBe(2)
+      // 失败时不能新增收藏夹；用轮询兜住「失败后短暂重渲染」的场景
+      await expect.poll(() => folderCount(page), { timeout: 15_000 }).toBe(2)
     }
     finally {
       await context.close()
@@ -197,14 +220,16 @@ test.describe('收藏页收藏夹管理', () => {
 })
 
 /**
- * 第 26 轮：收藏夹页窄屏（768）走查用例。
+ * 收藏夹页窄屏（768）走查用例。
  *
- * 断言口径（只保证「收藏页自身」不产生横向溢出）：
- * - 卡片网格固定 2 列（comfortable 视图，minmax(0,1fr) × 2）；
- * - 胶囊行保持单行（不换行）；
- * - 收藏页容器 / #bewly 宿主没有横向溢出；
- * - document 级别的横向滚动由 B 站原生头部的既有行为决定（不在本用例断言范围内），
- *   实测值写进 annotation 供对照。
+ * 新实现是「左侧收藏夹栏 + 右侧网格」，窄屏（<=900px）时侧栏变成顶部**横排**一条
+ * （可横向滚动），因此断言口径改成：
+ * - 卡片网格固定 2 列（768 档）；
+ * - 两栏布局退化为单列（侧栏在上、网格在下）；
+ * - 侧栏列表横向排列且不换行撑高；
+ * - 收藏页容器 / #bewly 宿主没有横向溢出。
+ * document 级别的横向滚动由 B 站原生头部的既有行为决定（不在本用例断言范围内），
+ * 实测值写进 annotation 供对照。
  */
 const NARROW_MEDIAS = Array.from({ length: 3 }, (_, index) => ({
   id: 2000 + index,
@@ -227,7 +252,7 @@ const NARROW_MEDIAS = Array.from({ length: 3 }, (_, index) => ({
 test.describe('收藏页窄屏（768）', () => {
   skipIfExtensionMissing()
 
-  test('卡片 2 列、胶囊单行、收藏页无横向溢出', async () => {
+  test('卡片 2 列、侧栏横排、收藏页无横向溢出', async () => {
     test.setTimeout(180_000)
     const context = await launchExtension()
 
@@ -240,87 +265,35 @@ test.describe('收藏页窄屏（768）', () => {
       await openHomeFixture(page, { minCards: 1 })
       await waitForStableCardCount(page, 2)
 
-      const worker = await waitForServiceWorker(context)
-      await worker.evaluate((apis) => {
-        const scope = globalThis as unknown as {
-          __e2eNarrow?: Array<Record<string, unknown>>
-          __e2eFavOriginalFetch?: typeof fetch
-          fetch: typeof fetch
-        }
-        scope.__e2eNarrow = apis.medias
-        scope.__e2eFavOriginalFetch = scope.fetch
-        const json = (body: unknown) => new Response(JSON.stringify(body), {
-          headers: { 'content-type': 'application/json' },
-        })
-
-        scope.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
-          const url = typeof input === 'string'
-            ? input
-            : (input instanceof URL
-                ? input.toString()
-                : input.url)
-
-          if (url.includes(apis.folderList)) {
-            return Promise.resolve(json({
-              code: 0,
-              message: '0',
-              data: {
-                list: [
-                  {
-                    id: 1001,
-                    title: 'E2E folder A',
-                    attr: 0,
-                    media_count: 3,
-                    fav_state: 0,
-                    fid: 1001,
-                  },
-                  {
-                    id: 1002,
-                    title: 'E2E folder B',
-                    attr: 0,
-                    media_count: 0,
-                    fav_state: 0,
-                    fid: 1002,
-                  },
-                ],
-                count: 2,
-              },
-            }))
-          }
-          if (url.includes(apis.resourceList)) {
-            return Promise.resolve(json({
-              code: 0,
-              message: '0',
-              data: {
-                info: { id: 1001, cover: '', title: 'E2E folder A' },
-                medias: scope.__e2eNarrow,
-              },
-            }))
-          }
-          return scope.__e2eFavOriginalFetch!(input as RequestInfo, init)
-        }) as typeof fetch
-      }, {
-        folderList: FOLDER_LIST_API,
-        resourceList: RESOURCE_LIST_API,
-        medias: NARROW_MEDIAS,
+      await installFavoritesStub(page, {
+        folders: initialFolders().map(folder => ({
+          ...folder,
+          media_count: folder.id === 1001
+            ? NARROW_MEDIAS.length
+            : 0,
+        })),
+        createFails: false,
+        medias: { 1001: NARROW_MEDIAS },
+        nextId: 1003,
       })
 
       await clickDockItem(page, /favorites|收藏/i)
-      await expect.poll(() => chipCount(page), { timeout: 45_000 }).toBe(2)
+      await expect.poll(() => folderCount(page), { timeout: 45_000 }).toBe(2)
 
       // 等卡片网格出现（3 条收藏）
       await expect.poll(
-        () => page.evaluate(() => document.querySelector('#bewly')?.shadowRoot?.querySelectorAll('.bewly-list-grid .bewly-list-card').length ?? 0),
+        () => page.evaluate(() => document.querySelector('#bewly')?.shadowRoot?.querySelectorAll('[data-bewly-list-card]').length ?? 0),
         { timeout: 45_000, message: '收藏页应渲染 3 张卡片' },
       ).toBe(3)
 
       const layout = await page.evaluate(() => {
         const root = document.querySelector('#bewly')?.shadowRoot
         const grid = root?.querySelector('.bewly-list-grid') as HTMLElement | null
-        const page = root?.querySelector('.bewly-list-page') as HTMLElement | null
-        const chips = root?.querySelector('.bewly-list-chips') as HTMLElement | null
+        const pageEl = root?.querySelector('.bewly-list-page') as HTMLElement | null
+        const favLayout = root?.querySelector('.lists-fav-layout') as HTMLElement | null
+        const sideList = root?.querySelector('.lists-fav-side__list') as HTMLElement | null
         const host = document.querySelector('#bewly') as HTMLElement | null
-        const cards = Array.from(grid?.querySelectorAll('.bewly-list-card') ?? []) as HTMLElement[]
+        const cards = Array.from(grid?.querySelectorAll('[data-bewly-list-card]') ?? []) as HTMLElement[]
         const columns = grid
           ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length
           : 0
@@ -339,17 +312,25 @@ test.describe('收藏页窄屏（768）', () => {
           gridWidth: grid
             ? Math.round(grid.getBoundingClientRect().width)
             : 0,
-          chipsWrap: chips
-            ? getComputedStyle(chips).flexWrap
-            : '',
-          chipsHeight: chips
-            ? Math.round(chips.getBoundingClientRect().height)
+          // 两栏布局在窄屏应退化为单列（侧栏在上、内容在下）
+          favLayoutColumns: favLayout
+            ? getComputedStyle(favLayout).gridTemplateColumns.split(' ').filter(Boolean).length
             : 0,
-          chipsScrollable: chips
-            ? chips.scrollWidth > chips.clientWidth
+          sidebarDirection: sideList
+            ? getComputedStyle(sideList).flexDirection
+            : '',
+          sidebarWrap: sideList
+            ? getComputedStyle(sideList).flexWrap
+            : '',
+          sidebarHeight: sideList
+            ? Math.round(sideList.getBoundingClientRect().height)
+            : 0,
+          sidebarScrollable: sideList
+            ? sideList.scrollWidth > sideList.clientWidth
             : false,
-          pageOverflow: page
-            ? page.scrollWidth - page.clientWidth
+          folderItems: root?.querySelectorAll('.lists-fav-side__item').length ?? 0,
+          pageOverflow: pageEl
+            ? pageEl.scrollWidth - pageEl.clientWidth
             : -1,
           hostOverflow: host
             ? host.scrollWidth - host.clientWidth
@@ -368,9 +349,12 @@ test.describe('收藏页窄屏（768）', () => {
       // 768 档：2 列（grid-template-columns 两段 + 第一行两张卡片）
       expect(layout.columns, `768 下网格应为 2 列，实际 ${layout.columns} 列（${JSON.stringify(layout)}）`).toBe(2)
       expect(layout.firstRow, `768 下第一行应排 2 张卡片，实际 ${layout.firstRow}`).toBe(2)
-      // 胶囊行单行 + 可横向滚动（不换行撑高）
-      expect(layout.chipsWrap).toBe('nowrap')
-      expect(layout.chipsHeight).toBeLessThan(48)
+      // 两栏布局退化为单列：侧栏横排成一条，不换行、不撑高
+      expect(layout.favLayoutColumns).toBe(1)
+      expect(layout.sidebarDirection).toBe('row')
+      expect(layout.sidebarWrap).toBe('nowrap')
+      expect(layout.sidebarHeight).toBeLessThan(80)
+      expect(layout.folderItems).toBe(2)
       // 收藏页自身无横向溢出（document 级别受原生头部影响，只记录不断言）
       expect(layout.pageOverflow, '收藏页容器不应有横向溢出').toBeLessThanOrEqual(1)
       expect(layout.hostOverflow, '#bewly 宿主不应有横向溢出').toBeLessThanOrEqual(1)

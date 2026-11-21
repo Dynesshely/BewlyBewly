@@ -112,12 +112,38 @@ let stopRouteWatch: (() => void) | null = null
  * 旧 Home 仍以 1858×2289 占位渲染，与自绘覆盖层叠在一起 —— 就是用户截图里的「双视图重叠」。
  */
 const HIDDEN_CSS = `
+/*
+ * ⚠️ 第 137 轮（首页滚轮卡顿）：**不能把旧首页压成 height:0**。
+ *
+ * 旧 Home 的推荐流（views/Home/components/ForYou.vue）每页数据落地后有一句
+ *   else if (!await haveScrollbar()) getRecommendVideos()
+ * ——「内容不足一屏就继续补」。而 App.vue 的 haveScrollbar() 读的是
+ * .bewly-scroll-container 的 scrollHeight > window.innerHeight。
+ * 页面区一旦被压成高度 0，scrollHeight 恒等于 clientHeight，条件永远成立：
+ *
+ *   · ForYou 每轮再 append 30 张卡并重新渲染，永不停止；
+ *   · 真机实测：长会话里 shadow root 积到 **2910 张** 不可见卡片；
+ *   · 此后每次 Vue 更新都要 patch 这棵巨树 → 单个微任务检查点 1.9s、
+ *     2.5s 窗口内堆分配 154MB、两次约 2s 的 long task；
+ *   · 滚轮事件排在这些工作后面 → 每次 wheel 600–1200ms（用户感觉的「明显卡顿」）。
+ *
+ * 修法：让被隐藏的旧首页**保留一个可滚动的占位高度**（比视口多 8px 就够），
+ * 使 haveScrollbar() 继续为 true —— 旧首页回到「首屏够了就停」的正常语义；
+ * 同时 content-visibility:hidden 跳过这棵子树的渲染与布局。
+ * 视觉上仍然完全隐藏（visibility:hidden + pointer-events:none），不占可见空间。
+ *
+ * 不要改回 height:0 / display:none：两者都会让 haveScrollbar() 变 false，
+ * 重新点燃旧首页的自加载循环（display:none 在旧注释里也踩过）。
+ */
 [${HOME_DRAWN_HIDDEN_ATTR}] {
-  height: 0 !important;
-  min-height: 0 !important;
+  height: calc(100vh + 8px) !important;
+  min-height: calc(100vh + 8px) !important;
+  max-height: calc(100vh + 8px) !important;
   overflow: hidden !important;
   visibility: hidden !important;
   pointer-events: none !important;
+  content-visibility: hidden !important;
+  contain: layout paint style !important;
 }
 
 #app[${HOME_DRAWN_HIDDEN_ATTR}],

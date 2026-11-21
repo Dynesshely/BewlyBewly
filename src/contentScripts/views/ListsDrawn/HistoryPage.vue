@@ -45,6 +45,7 @@ import ListsErrorState from './components/ListsErrorState.vue'
 import { addToWatchLater } from './fetcher'
 import { useListsI18n } from './i18n'
 import { useHistory } from './useHistory'
+import { useListsKeyboardNav } from './useListsKeyboardNav'
 import { groupByDate } from './utils'
 import '../listShared/styles/listPage.scss'
 import './styles/listsDrawn.scss'
@@ -103,6 +104,9 @@ onMounted(() => {
   void history.load()
   void history.refreshPausedState()
 })
+
+// j / k 浏览：翻译成方向键交给全局卡片导航（见 useListsKeyboardNav）
+useListsKeyboardNav()
 
 useListShortcuts({
   viewMode,

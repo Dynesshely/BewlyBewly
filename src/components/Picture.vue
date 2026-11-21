@@ -43,6 +43,17 @@ const props = withDefaults(defineProps<{
 /** 已失败的 src；与当前 src 不同即视为可以重新尝试 */
 const failedSrc = ref('')
 
+/**
+ * 可请求的 URL：绝对地址或协议相对地址。
+ * 空串、以及调用方漏传时拼出来的纯后缀（如 `@50w_50h_1c.avif`）都不应发请求 ——
+ * 否则会以当前页面为基准解析成 404，并在控制台刷错误。
+ */
+function isUsableSrc(value: string): boolean {
+  const src = value.trim()
+  // data: / blob: 也要放行：壁纸预览用 data URL 存本地图片
+  return /^(?:https?:)?\/\//.test(src) || /^(?:data|blob):/.test(src)
+}
+
 watch(() => props.src, () => {
   failedSrc.value = ''
 })
@@ -54,7 +65,7 @@ function handleError(): void {
   failedSrc.value = props.src
 }
 
-const isFailed = computed(() => Boolean(props.src) && failedSrc.value === props.src)
+const isFailed = computed(() => !isUsableSrc(props.src) || failedSrc.value === props.src)
 </script>
 
 <template>

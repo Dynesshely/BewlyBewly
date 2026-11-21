@@ -9,7 +9,7 @@ import {
   seedFakeLoginCookies,
   skipIfExtensionMissing,
   skipReason,
-  stubContextJson,
+  stubPageJson,
   waitForExtensionReady,
   waitForStableCardCount,
 } from './utils'
@@ -321,7 +321,7 @@ test.describe('滚动位置记忆', () => {
       await openHomeFixture(page, { minCards: 1 })
       await waitForStableCardCount(page, 2)
 
-      await stubContextJson(context, [
+      await stubPageJson(page, [
         { match: '/x/web-interface/history/cursor', body: HISTORY_STUB },
         {
           match: '/x/v2/history/shadow',

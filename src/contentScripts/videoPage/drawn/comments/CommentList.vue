@@ -175,6 +175,10 @@ async function ensureDanmakuOverlay(): Promise<boolean> {
   danmakuRetryCount = 0
   stopDanmakuWatch()
   danmakuOverlay = created
+  // 第 145 轮：不管走哪条创建路径（首屏就在 / MutationObserver 重试 / 定时重试），
+  // 只要当前停在「评论」标签，就立刻把原生的折叠条收进视口外，避免它在评论区底部常驻。
+  if (panel.value !== 'danmaku')
+    created.hide()
   danmakuState.value = 'moved'
   dbg('overlay-ready')
   return true
@@ -297,15 +301,17 @@ onMounted(async () => {
   if (!items.value.length)
     await loadPage(1)
   connectObserver()
-  // 第 133 轮：挂载时只**准备好**覆盖层（找到弹幕容器就行），不搬 DOM、不显示。
-  // 真正显示发生在用户切到「弹幕」标签时（overlay.show(slot)）。
-  if (panel.value === 'danmaku') {
-    await ensureDanmakuOverlay().then((ok) => {
-      const slot = danmakuSlotRef.value
-      if (ok && slot)
-        danmakuOverlay?.show(slot)
-    })
-  }
+  // 第 145 轮：即使停在「评论」标签也要先建好覆盖层并立即隐藏。
+  // 否则原生折叠条会常驻在评论区底部（真机可见 91×23 的「弹幕列表」空条）。
+  await ensureDanmakuOverlay().then((ok) => {
+    if (!ok)
+      return
+    const slot = danmakuSlotRef.value
+    if (panel.value === 'danmaku' && slot)
+      danmakuOverlay?.show(slot)
+    else
+      danmakuOverlay?.hide()
+  })
 })
 
 onBeforeUnmount(() => {

@@ -196,10 +196,29 @@ function applyTransforms() {
   const stageRect = stage?.getBoundingClientRect()
   const vw = window.innerWidth
   const vh = window.innerHeight
+  /**
+   * 第 150 轮：首页「继续观看」轨道占据顶部一段高度。
+   *
+   * 聚焦舞台是 100vh、卡片按 vh/2 居中，轨道出现后卡片仍按整屏居中，
+   * 视觉上会顶到轨道下方、下方留出一大块空白。这里把「轨道底边」当作可视区顶界，
+   * 让卡片在「轨道以下到视口底部」这段区域里居中。
+   */
+  const topBound = (() => {
+    const railEl = document.querySelector<HTMLElement>('.cw')
+    if (!railEl)
+      return 0
+    const rect = railEl.getBoundingClientRect()
+    if (rect.height <= 0 || rect.bottom <= 0 || rect.bottom >= vh)
+      return 0
+    return Math.round(rect.bottom)
+  })()
+  const availH = Math.max(0, vh - topBound)
   // 主卡宽度：约占视口宽度的 46%，封面 16:9，信息区由卡片自身高度决定（不裁切）
   // 封面宽度取 16 的倍数：封面按 16:9 渲染，高度（w * 9 / 16）必为整数，
   // 卡片内所有信息行的 y 坐标都落在整数像素上，文字不会被亚像素重采样。
-  const rawW = Math.min(vw * 0.4, 840)
+  // 卡片高度约等于「封面 16:9 + 信息区」，空间不够时先收窄卡片，避免压到轨道
+  const maxCoverW = Math.max(240, Math.round((availH - 190) * 16 / 9))
+  const rawW = Math.min(vw * 0.4, 840, maxCoverW)
   const coverW = Math.floor(rawW / 16) * 16
   // 卡片四周留白（封面、头像、文字都不再贴边）
   const pad = 16
@@ -210,8 +229,8 @@ function applyTransforms() {
     ? vw / 2 - stageRect.left
     : vw / 2)
   const centerY = Math.round(stageRect
-    ? vh / 2 - stageRect.top - 6
-    : vh / 2 - 6)
+    ? (topBound + vh) / 2 - stageRect.top - 6
+    : (topBound + vh) / 2 - 6)
 
   cards.forEach((card, index) => {
     const offset = index - activeIndex

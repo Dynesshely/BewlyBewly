@@ -36,13 +36,30 @@ export interface MovedDanmaku {
   restore: () => void
 }
 
-/** 找到原生弹幕列表的折叠容器 */
+/**
+ * 找到原生弹幕列表的折叠容器。
+ *
+ * 第 147 轮修：页面里可能同时存在**不止一个** `.bui-collapse-wrap`（播放器侧 + 评论区侧），
+ * 以前按选择器顺序取第一个，命中的可能是一个 0 尺寸的隐藏副本，于是
+ * 「评论」标签下真正露在评论区底部的那条折叠条永远没被隐藏（用户截图里那条灰条）。
+ * 现在优先取**有实际尺寸**的那个，再退回第一个命中。
+ */
 export function findDanmakuWrap(): HTMLElement | null {
+  const visible: HTMLElement[] = []
+  const all: HTMLElement[] = []
   for (const selector of DANMAKU_WRAP_SELECTORS) {
     const el = document.querySelector<HTMLElement>(selector)
-    if (el)
-      return el
+    if (!el)
+      continue
+    all.push(el)
+    const rect = el.getBoundingClientRect()
+    if (rect.width > 0 && rect.height > 0)
+      visible.push(el)
   }
+  if (visible.length)
+    return visible[0]
+  if (all.length)
+    return all[0]
   // 兜底：按「折叠条文案包含弹幕」找 —— B 站改版时这条通常还能命中
   for (const el of Array.from(document.querySelectorAll<HTMLElement>('.bui-collapse-wrap'))) {
     const header = el.querySelector<HTMLElement>('.bui-collapse-header')
@@ -259,6 +276,20 @@ const OVERLAY_ATTR = 'data-bewly-danmaku-overlay'
  */
 const SKIN_STYLE_ID = 'bewly-danmaku-overlay-skin'
 const SKIN_CSS = `
+/*
+ * 第 148 轮：折叠容器被收走以后，它的**外层** .danmaku-wrap 仍以 44px 高度留在评论区底部，
+ * 自带 #f1f2f3 底色 —— 用户看到的就是那条「空的灰条」。这里把外层彻底压平：
+ * 覆盖层是 fixed 定位，不受父级高度影响，所以压成 0 不影响弹幕标签页。
+ */
+html.bewly-comment-drawn .danmaku-wrap {
+  height: 0 !important;
+  min-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  background: transparent !important;
+}
+
 [data-bewly-danmaku-overlay] .bui-collapse-header,
 [data-bewly-danmaku-overlay] .bui-collapse-body,
 [data-bewly-danmaku-overlay] .bpx-player-dm-function,
@@ -308,6 +339,32 @@ const SKIN_CSS = `
 }
 `
 
+/**
+ * 把除了 `keep` 以外的弹幕折叠容器全部收进视口外。
+ *
+ * 同一页面上播放器侧与评论区侧各有一份折叠容器，其中一份是我们 overlay 的操作对象，
+ * 另一份如果不处理，就会以「弹幕列表 ⋮」的灰条形式留在评论区底部（第 147 轮用户截图）。
+ */
+function hideStrayDanmakuWraps(keep: HTMLElement): void {
+  const wraps = document.querySelectorAll<HTMLElement>('.bui-collapse-wrap')
+  wraps.forEach((el) => {
+    if (el === keep || !el.isConnected)
+      return
+    const header = el.querySelector<HTMLElement>('.bui-collapse-header')
+    const text = (header?.textContent ?? '').replace(/\s+/g, '')
+    if (!text.includes('弹幕'))
+      return
+    el.style.setProperty('position', 'fixed', 'important')
+    el.style.setProperty('left', '-20000px', 'important')
+    el.style.setProperty('top', '0px', 'important')
+    el.style.setProperty('width', '1px', 'important')
+    el.style.setProperty('height', '1px', 'important')
+    el.style.setProperty('visibility', 'hidden', 'important')
+    el.style.setProperty('pointer-events', 'none', 'important')
+    el.style.setProperty('z-index', '-1', 'important')
+  })
+}
+
 function ensureOverlaySkin(): void {
   if (document.getElementById(SKIN_STYLE_ID))
     return
@@ -350,6 +407,8 @@ export function createDanmakuOverlay(): DanmakuOverlay | null {
   }
 
   ensureOverlaySkin()
+  // 创建时就清掉同页其它副本，避免「评论」标签下露出灰条
+  hideStrayDanmakuWraps(wrap)
 
   let shown = false
   const prevStyle = {
@@ -387,6 +446,7 @@ export function createDanmakuOverlay(): DanmakuOverlay | null {
         return
       target = slot
       shown = true
+      hideStrayDanmakuWraps(wrap)
       // 先展开，否则 fixed 上去是空白的折叠条
       expandDanmaku(wrap)
       // 第 145 轮：hide() 会把容器藏到视口外，这里必须把可见性恢复回来

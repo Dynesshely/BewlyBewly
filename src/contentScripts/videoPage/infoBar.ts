@@ -19,6 +19,7 @@
 import type { ApiVideoMeta } from './drawn/types'
 import { getPlayerWrapEl, getVideoEl } from './dom'
 import { fetchVideoMeta, peekVideoMeta } from './drawn/meta'
+import { resetStatDeltas, statDelta } from './statDelta'
 
 const INFO_BAR_ID = 'bewly-info-bar'
 /**
@@ -338,6 +339,14 @@ const ICON_FAV = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path 
 const ICON_SHARE = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M14 5.5 20 11l-6 5.5v-3.2c-4 0-6.6 1.2-8.5 3.7.4-4.8 3.1-7.6 8.5-7.9V5.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>'
 const ICON_COPYRIGHT = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6"/><path d="M14.4 10.3a2.9 2.9 0 1 0 0 3.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>'
 
+/** 第 153 轮：互动增量显示成 `1.1亿 +1` 这样的尾缀（只在 >0 时出现） */
+function withDelta(label: string, kind: 'like' | 'coin' | 'favorite' | 'share'): string {
+  const delta = statDelta[kind]
+  return delta > 0
+    ? `${label} +${delta}`
+    : label
+}
+
 function makeItem(icon: string, label: string, title: string): HTMLElement {
   const item = document.createElement('span')
   item.className = 'bvp-info__item'
@@ -392,11 +401,11 @@ function renderInfoBar(report: HTMLElement, data: VideoInfoData): void {
   ]
   // 第 95 轮：5 项指标 = 播放量 + 点赞 / 投币 / 收藏 / 分享（桥 stat 精确值）
   if (data.like)
-    meta.push(makeItem(ICON_LIKE, formatCount(data.like), '点赞量'))
+    meta.push(makeItem(ICON_LIKE, withDelta(formatCount(data.like), 'like'), '点赞量'))
   if (data.coin)
-    meta.push(makeItem(ICON_COIN, formatCount(data.coin), '投币量'))
+    meta.push(makeItem(ICON_COIN, withDelta(formatCount(data.coin), 'coin'), '投币量'))
   if (data.favorite)
-    meta.push(makeItem(ICON_FAV, formatCount(data.favorite), '收藏量'))
+    meta.push(makeItem(ICON_FAV, withDelta(formatCount(data.favorite), 'favorite'), '收藏量'))
   if (data.share)
     meta.push(makeItem(ICON_SHARE, formatCount(data.share), '分享量'))
   if (data.danmaku)
@@ -410,7 +419,7 @@ function renderInfoBar(report: HTMLElement, data: VideoInfoData): void {
   if (data.pages && data.pages > 1)
     meta.push(makeItem(ICON_PAGES, `共 ${data.pages} P`, '分P / 合集入口（占位）'))
 
-  const signature = `${titleText}||${meta.map(item => item.textContent).join('|')}`
+  const signature = `${titleText}||${statDelta.like}|${statDelta.coin}|${statDelta.favorite}|${meta.map(item => item.textContent).join('|')}`
   if (bar.dataset.signature !== signature) {
     bar.dataset.signature = signature
     bar.textContent = ''
@@ -464,15 +473,25 @@ export function syncInfoBar(): boolean {
 }
 
 /** 挂载（阶段 1 试点开关在 index.ts 里控制；iframe 降级不调用） */
+const STAT_DELTA_EVENT = 'bewly-stat-delta'
+
+function onStatDelta(): void {
+  syncInfoBar()
+}
+
 export function setupInfoBar(): () => void {
   // 第 78 轮补充：先接 page-world 数据桥（精确数字），再渲染
   startBridgeListening()
+  // 第 153 轮：点赞 / 投币 / 收藏的增量由工具栏广播，信息栏收到后立刻重绘
+  window.addEventListener(STAT_DELTA_EVENT, onStatDelta)
   syncInfoBar()
   return teardownInfoBar
 }
 
 /** 卸载：移除自绘块、恢复原生节点显示、清缓存 */
 export function teardownInfoBar(): void {
+  window.removeEventListener(STAT_DELTA_EVENT, onStatDelta)
+  resetStatDeltas()
   stopBridgeListening()
   document.getElementById(INFO_BAR_ID)?.remove()
   infoBarPlacedAfterPlayer = false

@@ -4197,6 +4197,93 @@ html.bewly-design.videoPage .video-tag-container .tag-panel > .tag:not(:has(.top
   color: var(--bew-text-3);
 }
 
+/* ===== 第 153 轮：点赞动画容器（原版图标 + 我们的关键帧） ===== */
+.bvp-toolbar__btn {
+  position: relative;
+}
+
+.bvp-toolbar__fx {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  display: grid;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  place-items: center;
+  opacity: 0;
+  transform: translateX(-50%);
+}
+
+.bvp-toolbar__fx-icon {
+  display: grid;
+  place-items: center;
+  color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%)));
+}
+
+.bvp-toolbar__fx-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.bvp-toolbar__fx.is-playing {
+  opacity: 1;
+}
+
+.bvp-toolbar__fx.is-playing .bvp-toolbar__fx-icon {
+  animation: bvp-like-pop 700ms cubic-bezier(0.22, 0.61, 0.36, 1) both;
+}
+
+.bvp-toolbar__fx.is-playing::after {
+  position: absolute;
+  inset: 0;
+  content: "";
+  border: 2px solid var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%)));
+  border-radius: 50%;
+  animation: bvp-like-ring 700ms ease-out both;
+}
+
+@keyframes bvp-like-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+
+  30% {
+    opacity: 1;
+    transform: scale(1.25);
+  }
+
+  70% {
+    opacity: 1;
+    transform: scale(0.95);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes bvp-like-ring {
+  0% {
+    opacity: 0.5;
+    transform: scale(0.4);
+  }
+
+  100% {
+    opacity: 0;
+    transform: scale(2.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bvp-toolbar__fx.is-playing .bvp-toolbar__fx-icon,
+  .bvp-toolbar__fx.is-playing::after {
+    animation: none;
+  }
+}
+
 /* 简介 */
 #bewly-desc {
   display: flex;

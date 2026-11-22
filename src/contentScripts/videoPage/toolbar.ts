@@ -11,6 +11,7 @@
  */
 
 import { showToast } from './actions'
+import { bumpStatDelta } from './statDelta'
 
 const TOOLBAR_ID = 'bewly-toolbar'
 const TOOLBAR_HOST_SELECTOR = '#arc_toolbar_report'
@@ -231,15 +232,24 @@ function flipOptimistic(host: HTMLElement, kind: string): void {
     next.likeCount = Math.max(0, current.likeCount + (next.liked
       ? 1
       : -1))
+    bumpStatDelta('like', next.liked
+      ? 1
+      : -1)
   }
   else if (kind === 'coin') {
     next.coined = !current.coined
     next.coinCount = Math.max(0, current.coinCount + (next.coined
       ? 1
       : -1))
+    bumpStatDelta('coin', next.coined
+      ? 1
+      : -1)
   }
   else if (kind === 'fav') {
     next.favorited = !current.favorited
+    bumpStatDelta('favorite', next.favorited
+      ? 1
+      : -1)
   }
   optimisticCache.set(key, next)
   lastSignature = ''
@@ -494,6 +504,31 @@ async function forwardToNative(host: HTMLElement, spec: ActionSpec): Promise<voi
   showToast(`没找到原生的「${spec.label}」按钮，请在原生工具栏操作`)
 }
 
+/**
+ * 点赞动画容器（第 153 轮）。
+ *
+ * 原版视频页的 `.video-like` 内部只有 svg + 文本，没有独立动画节点；
+ * 这里按原版结构做一层专属容器：把点赞图标克隆进去，播一次「放大 + 光环扩散」。
+ */
+function playLikeFx(button: HTMLElement, icon: string): void {
+  const fx = button.querySelector<HTMLElement>('.bvp-toolbar__fx')
+  if (!fx)
+    return
+  fx.textContent = ''
+  const ghost = document.createElement('span')
+  ghost.className = 'bvp-toolbar__fx-icon'
+  ghost.innerHTML = icon
+  fx.appendChild(ghost)
+  fx.classList.remove('is-playing')
+  // 强制回流：连续点赞时也能重新触发动画
+  void fx.offsetWidth
+  fx.classList.add('is-playing')
+  window.setTimeout(() => {
+    fx.classList.remove('is-playing')
+    fx.textContent = ''
+  }, 720)
+}
+
 function renderToolbar(host: HTMLElement): void {
   let bar = host.querySelector<HTMLElement>(`#${TOOLBAR_ID}`)
   if (!bar) {
@@ -502,7 +537,8 @@ function renderToolbar(host: HTMLElement): void {
     host.insertBefore(bar, host.firstChild)
   }
   const actions = buildActions(host)
-  const signature = actions.map(action => `${action.key}:${action.count ?? ''}:${action.active ? 1 : 0}`).join('|')
+  // 第 153 轮：按钮上不再显示数字，签名只跟「动作 + 激活态」有关
+  const signature = actions.map(action => `${action.key}:${action.active ? 1 : 0}`).join('|')
   if (signature !== lastSignature) {
     lastSignature = signature
     bar.textContent = ''
@@ -512,14 +548,22 @@ function renderToolbar(host: HTMLElement): void {
       button.className = `bvp-toolbar__btn${action.active ? ' is-active' : ''}`
       button.dataset.action = action.key
       button.title = action.label
-      button.innerHTML = `${action.icon}<span class="bvp-toolbar__label">${action.label}</span>${action.count
-        ? `<span class="bvp-toolbar__count">${action.count}</span>`
-        : ''}`
+      // 第 153 轮：去掉计数；点赞额外挂一个动画容器（原版点赞图标容器 + 我们的关键帧）
+      button.innerHTML = `<span class="bvp-toolbar__fx" aria-hidden="true"></span>${action.icon}<span class="bvp-toolbar__label">${action.label}</span>`
       button.addEventListener('click', (event) => {
         event.stopPropagation()
         // 第 86 轮：三个可切换动作先做乐观更新，让用户立刻看到状态变化
         if (action.key === 'like' || action.key === 'coin' || action.key === 'fav')
           flipOptimistic(host, action.key)
+        if (action.key === 'like' && optimisticCache.get(bvidKey())?.liked) {
+          // flipOptimistic 会触发同步重绘（旧按钮被替换），所以下一帧再拿新节点播动画
+          const icon = action.icon
+          requestAnimationFrame(() => {
+            const fresh = bar.querySelector<HTMLElement>('[data-action="like"]')
+            if (fresh)
+              playLikeFx(fresh, icon)
+          })
+        }
         void forwardToNative(host, action).then(() => {
           if (action.key === 'like' || action.key === 'coin' || action.key === 'fav') {
             void verifyAction(action.key)

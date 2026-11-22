@@ -738,6 +738,12 @@
       max-height: var(--bvp-fixed-column-height, var(--bvp-fixed-dock-height, 480px)) !important;
       margin-top: 0 !important;
       overflow: hidden !important;
+      /* 第 152 轮：给右列一张「面板」表面，让它看起来是铺满视口的侧栏，
+         而不是评论区内容结束后就断掉的白色区域（页面底色也是白，之前完全分不出来） */
+      background: var(--bew-elevated) !important;
+      border: 1px solid var(--bew-border-color) !important;
+      border-radius: var(--bew-radius) !important;
+      box-shadow: var(--bew-shadow-1) !important;
     }
 
     /* 作者卡固定在评论列顶部：高度 72px，超出裁切（不参与滚动） */

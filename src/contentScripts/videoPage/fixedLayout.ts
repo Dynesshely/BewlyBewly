@@ -502,6 +502,25 @@ function applyLayout(mirror: HTMLElement, playerWrap: HTMLElement): void {
   if (columnEl) {
     columnEl.style.setProperty('height', `${fullColumnHeight}px`, 'important')
     columnEl.style.setProperty('max-height', `${fullColumnHeight}px`, 'important')
+    // 第 152 轮：右列是一张铺满视口的「面板」。页面底色也是白，只靠高度看不出
+    // 「全高侧栏」，所以把表面（底色 / 描边 / 圆角 / 阴影）直接写在元素上。
+    columnEl.style.setProperty('background', 'var(--bew-elevated)', 'important')
+    columnEl.style.setProperty('border', '1px solid var(--bew-border-color)', 'important')
+    columnEl.style.setProperty('border-radius', 'var(--bew-radius)', 'important')
+    columnEl.style.setProperty('box-shadow', 'var(--bew-shadow-1)', 'important')
+    // 关键：外层右栏容器仍是 dock 高度（925），会把全高的评论列裁到 1005 —— 真机上
+    // 看到的就是「评论列只到播放器底部、下面是页面白底」。把右栏整条链路一起拉到全高。
+    document.querySelectorAll<HTMLElement>('#mirror-vdcon .right-container, #mirror-vdcon .right-container-inner')
+      .forEach((el) => {
+        el.style.setProperty('height', `${fullColumnHeight}px`, 'important')
+        el.style.setProperty('max-height', `${fullColumnHeight}px`, 'important')
+      })
+    // 最外层 #mirror-vdcon 仍按 dock 高（925）并裁切，右列超出部分会被它切掉
+    const mirror = document.getElementById('mirror-vdcon')
+    if (mirror) {
+      mirror.style.setProperty('height', `${Math.max(fullColumnHeight, 0)}px`, 'important')
+      mirror.style.setProperty('max-height', 'none', 'important')
+    }
   }
   setVar('--bvp-rail-left', `${contentLeft}px`)
   setVar('--bvp-rail-w', `${width}px`)

@@ -62,6 +62,8 @@ const INFO_VAR = '--bvp-fixed-info'
 const GAP_VAR = '--bvp-fixed-gap'
 const DETAILS_VAR = '--bvp-fixed-details'
 const DOCK_H_VAR = '--bvp-fixed-dock-height'
+/** 右列（评论区）高度：纯左右布局下铺到视口底部（第 151 轮） */
+const COLUMN_H_VAR = '--bvp-fixed-column-height'
 const PLAYER_W_VAR = '--bvp-fixed-player-width'
 const PLAYER_VAR = '--bvp-fixed-player-height'
 const RAIL_VAR = '--bvp-fixed-rail-space'
@@ -492,6 +494,17 @@ function applyLayout(mirror: HTMLElement, playerWrap: HTMLElement): void {
   setVar(GAP_VAR, `${DOCK_GAP}px`)
   setVar(DETAILS_VAR, `${DETAILS_HEIGHT}px`)
   setVar(DOCK_H_VAR, `${dockHeight}px`)
+  const fullColumnHeight = Math.max(0, window.innerHeight - topOffset - RAIL_BOTTOM_GAP)
+  setVar(COLUMN_H_VAR, `${fullColumnHeight}px`)
+  // 第 151 轮：纯左右布局 —— 右列铺到视口底部（左列底部留给轨道），
+  // 轨道也收进左列宽度内（`.bvp-rail` 的定位由 --bvp-rail-* 变量决定，带 !important）。
+  const columnEl = document.getElementById('bewly-comment-column')
+  if (columnEl) {
+    columnEl.style.setProperty('height', `${fullColumnHeight}px`, 'important')
+    columnEl.style.setProperty('max-height', `${fullColumnHeight}px`, 'important')
+  }
+  setVar('--bvp-rail-left', `${contentLeft}px`)
+  setVar('--bvp-rail-w', `${width}px`)
   setVar(PLAYER_W_VAR, `${width}px`)
   setVar(PLAYER_VAR, `${height}px`)
   setVar(RAIL_VAR, `${railSpace}px`)
@@ -526,6 +539,7 @@ export function clearFixedLayout(): void {
     GAP_VAR,
     DETAILS_VAR,
     DOCK_H_VAR,
+    COLUMN_H_VAR,
     PLAYER_W_VAR,
     PLAYER_VAR,
     RAIL_VAR,

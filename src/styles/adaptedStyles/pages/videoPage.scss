@@ -733,9 +733,9 @@
       gap: 8px;
       width: 100% !important;
       max-width: 100% !important;
-      /* 评论列与「播放器 dock」等高（信息栏 + 播放器 + 工具栏 + 标签），不再只等于播放器高 */
-      height: var(--bvp-fixed-dock-height, 480px) !important;
-      max-height: var(--bvp-fixed-dock-height, 480px) !important;
+      /* 第 151 轮：纯左右布局 —— 右列铺到视口底部（左列底部才是推荐轨道） */
+      height: var(--bvp-fixed-column-height, var(--bvp-fixed-dock-height, 480px)) !important;
+      max-height: var(--bvp-fixed-column-height, var(--bvp-fixed-dock-height, 480px)) !important;
       margin-top: 0 !important;
       overflow: hidden !important;
     }
@@ -796,18 +796,20 @@
   /* ---------- 作者卡（UP 主信息） ---------- */
   .up-panel-container {
     box-sizing: border-box;
-    /* 第 129 轮：内边距统一由这一层承担（12px），内层 #bewly-up-card 不再叠 padding */
-    padding: 12px 14px;
-    background: var(--bew-fill-1);
-    border: 1px solid var(--bew-border-color);
-    border-radius: 12px;
+    /* 第 151 轮：容器只负责占位，**不再画第二层卡片底色/描边**。
+       原来容器 fill-1 + 圆角 + border，内层 #bewly-up-card 又是 elevated + 阴影，
+       两层叠在一起就是用户说的「异常背景」（灰底上浮一张白卡）。 */
+    padding: 0 0 8px;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
     transition:
       background-color var(--bvp-dur-fast, 120ms) var(--bvp-ease-out, cubic-bezier(0.22, 0.61, 0.36, 1)),
       border-color var(--bvp-dur-fast, 120ms) var(--bvp-ease-out, cubic-bezier(0.22, 0.61, 0.36, 1));
   }
 
   .up-panel-container:hover {
-    background: var(--bew-fill-2);
+    background: transparent;
   }
 
   /* 头像：圆角 + 固定尺寸，避免不同 UP 头像把行高撑变 */

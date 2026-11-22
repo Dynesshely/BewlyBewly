@@ -231,10 +231,14 @@ export function computeLayout(input: FitLayoutInput): FitLayoutResult {
         width: sideW,
         height: mainH,
       }
+  /**
+   * 第 151 轮：纯左右布局 —— 轨道只占左列底部（宽度 = 播放器列宽），
+   * 不再横跨整页；右列（评论区）因此可以铺到视口底部。
+   */
   const rail: FitLayoutBox = {
     left: pad,
     top: railTop,
-    width: contentW,
+    width: stacked ? contentW : playerW,
     height: railH,
   }
 
@@ -254,8 +258,8 @@ export function computeLayout(input: FitLayoutInput): FitLayoutResult {
     'bvp-side-h': `${right.height}px`,
     'bvp-rail-h': `${railH}px`,
     'bvp-rail-top': `${railTop}px`,
-    'bvp-rail-left': `${pad}px`,
-    'bvp-rail-w': `${contentW}px`,
+    // 左 / 宽由 fixedLayout 写（它才是当前生效的布局源），
+    // 这里不再写 --bvp-rail-left / --bvp-rail-w，避免两套布局互相覆盖（第 151 轮实测 1278 vs 1166）。
     'bvp-vw': `${vw}px`,
     'bvp-vh': `${vh}px`,
   }

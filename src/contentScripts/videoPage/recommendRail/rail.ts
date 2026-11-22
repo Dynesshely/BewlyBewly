@@ -750,10 +750,25 @@ export function computeRailPlacement(railHeight: number): RailPlacement | null {
     const renderedHeight = getRenderedRailHeight()
     const height = Math.round(Math.max(railHeight, renderedHeight))
     const top = Math.max(0, window.innerHeight - height - RAIl_FIXED_BOTTOM_GAP)
+    /**
+     * 第 151 轮：纯左右布局 —— 轨道贴**左列底部**，不再横跨整页。
+     *
+     * 右列（评论区）因此可以一直铺到视口底部；轨道宽度 = 左列宽度，
+     * 拖动分隔条把播放器加宽时，播放器按 16:9 变高，可用高度不够就由 fixedLayout 的
+     * 高度反算夹住宽度，轨道不会被压没。
+     */
+    const leftColumn = document.querySelector<HTMLElement>('#mirror-vdcon .left-container, #mirror-vdcon #playerWrap')
+    const leftRect = leftColumn?.getBoundingClientRect()
+    const railWidth = leftRect && leftRect.width > 0
+      ? Math.round(Math.min(leftRect.width, window.innerWidth - margin * 2))
+      : Math.round(width)
+    const railLeft = leftRect && leftRect.width > 0
+      ? Math.round(leftRect.left)
+      : Math.round(rect.left + Math.max(0, (rect.width - width) / 2))
     return {
       top,
-      left: Math.round(rect.left + Math.max(0, (rect.width - width) / 2)),
-      width: Math.round(width),
+      left: railLeft,
+      width: railWidth,
       height,
     }
   }

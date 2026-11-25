@@ -12,6 +12,7 @@
 
 import { showToast } from './actions'
 import { closeFavPanel, openFavPanel } from './favPanel/panel'
+import { closeSharePanel, isSharePanelOpen, openSharePanel } from './sharePanel/panel'
 import { bumpStatDelta } from './statDelta'
 
 const TOOLBAR_ID = 'bewly-toolbar'
@@ -589,7 +590,7 @@ function renderToolbar(host: HTMLElement): void {
       // 第 153 轮：去掉计数；点赞额外挂一个动画容器（原版点赞图标容器 + 我们的关键帧）
       button.innerHTML = `<span class="bvp-toolbar__fx" aria-hidden="true"></span>${action.icon}<span class="bvp-toolbar__label">${action.label}</span>`
       // 收藏按钮打开的是自绘 dialog（第 154 轮）：补上弹出层语义
-      if (action.key === 'fav') {
+      if (action.key === 'fav' || action.key === 'share') {
         button.setAttribute('aria-haspopup', 'dialog')
         button.setAttribute('aria-expanded', 'false')
       }
@@ -603,6 +604,28 @@ function renderToolbar(host: HTMLElement): void {
             resolveAnchor: favButton,
             onSaved: favorited => applyFavoriteState(host, favorited),
           })
+          return
+        }
+        // 第 159 轮：分享改为**自绘面板**。原生分享弹层在固定布局下经常不出现
+        // （实测 .bpx-player-share-panel visibility:hidden 且是空节点），用户看到的就是点了没反应。
+        if (action.key === 'share') {
+          const url = location.href.split('#')[0]
+          const title = document.title || document.querySelector('h1')?.textContent?.trim() || ''
+          if (!isSharePanelOpen()) {
+            openSharePanel({
+              anchor: button,
+              url,
+              title,
+              onClose: () => {
+                button.setAttribute('aria-expanded', 'false')
+                lastSignature = ''
+                syncToolbar()
+              },
+            })
+          }
+          else {
+            closeSharePanel()
+          }
           return
         }
         // 第 86 轮：可切换动作先做乐观更新，让用户立刻看到状态变化
@@ -693,6 +716,7 @@ export function teardownToolbar(): void {
   stopBridge()
   // 面板是挂在 body 上的浮层，卸载工具栏时必须一起收起（否则离开视频页会残留）
   closeFavPanel()
+  closeSharePanel()
   resetToolbar()
   bridgedStat = null
   bridgedBvid = ''

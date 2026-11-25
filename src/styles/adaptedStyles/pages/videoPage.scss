@@ -5028,3 +5028,343 @@ html.bewly-video-fixed #viewbox_report[data-bewly-info-moved] {
 .bvp-rail__cover {
   min-height: 48px;
 }
+
+/* ===== 收藏面板 ===== */
+/* 第 154 轮：自绘收藏面板（favPanel/panel.ts）。挂在 document.body 上（原生 DOM，
+   不在 shadow 树内），所以样式是页面级的。全部颜色走 --bew-* 令牌，暗色自动适配；
+   圆角 / 阴影 / 间距与仓库其它浮层（.bvp-emote、.bewly-desc-tooltip）保持一致。 */
+.bvp-fav {
+  position: fixed;
+  z-index: 100002;
+  display: flex;
+  flex-direction: column;
+  width: 288px;
+  max-height: min(420px, calc(100vh - 16px));
+  /* 不能用 overflow: hidden —— 贴边箭头在面板框外，会被裁掉；滚动交给 __body */
+  overflow: visible;
+  color: var(--bew-text-1);
+  outline: none;
+  /* 浮层要实色：--bew-elevated 带 --bew-content-opacity，毛玻璃主题下会透出播放器 */
+  background: var(--bew-elevated-solid, var(--bew-elevated, var(--bew-bg)));
+  border-radius: var(--bew-radius, 12px);
+  box-shadow: var(--bew-shadow-3, 0 20px 25px -5px rgb(0 0 0 / 22%), 0 8px 10px -6px rgb(0 0 0 / 18%));
+  animation: bvp-fav-in var(--bew-motion-base, 160ms) var(--bew-ease-out, ease-out) both;
+}
+
+@keyframes bvp-fav-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* 箭头：指向锚点按钮
+ * placement=bottom（面板在按钮下方）→ 箭头贴在面板**上沿**，尖朝上；
+ * placement=top（面板在按钮上方）→ 箭头贴在面板**下沿**，尖朝下。 */
+.bvp-fav__arrow {
+  position: absolute;
+  left: 0;
+  width: 12px;
+  height: 6px;
+  margin-left: -6px;
+  color: var(--bew-elevated-solid, var(--bew-elevated, var(--bew-bg)));
+}
+
+.bvp-fav[data-placement="bottom"] .bvp-fav__arrow {
+  top: -6px;
+}
+
+.bvp-fav[data-placement="top"] .bvp-fav__arrow {
+  bottom: -6px;
+}
+
+.bvp-fav__arrow::before {
+  display: block;
+  width: 12px;
+  height: 6px;
+  content: "";
+  background: currentcolor;
+  clip-path: polygon(50% 0, 0 100%, 100% 100%);
+}
+
+.bvp-fav[data-placement="top"] .bvp-fav__arrow::before {
+  clip-path: polygon(50% 100%, 0 0, 100% 0);
+}
+
+/* 头部 */
+.bvp-fav__head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px 6px;
+}
+
+.bvp-fav__title {
+  font-size: var(--bew-fs-body, 14.8px);
+  font-weight: var(--bew-fw-medium, 500);
+  color: var(--bew-text-1);
+}
+
+.bvp-fav__close {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  color: var(--bew-text-2);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--bew-radius-sm, 6px);
+  place-items: center;
+}
+
+.bvp-fav__close svg {
+  width: 16px;
+  height: 16px;
+}
+
+.bvp-fav__close:hover,
+.bvp-fav__close:focus-visible {
+  color: var(--bew-text-1);
+  background: var(--bew-fill-1);
+}
+
+/* 主体 */
+.bvp-fav__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.bvp-fav__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 单条收藏夹 */
+.bvp-fav__row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 7px 8px;
+  cursor: pointer;
+  border-radius: var(--bew-radius-sm, 6px);
+  transition: background-color var(--bew-motion-base, 160ms) var(--bew-ease-out, ease-out);
+}
+
+.bvp-fav__row:hover,
+.bvp-fav__row:focus-within {
+  background: var(--bew-fill-1);
+}
+
+.bvp-fav__row.is-checked .bvp-fav__name {
+  color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195deg 100% 42%)));
+}
+
+/* 原生 checkbox 视觉隐藏但保留可聚焦 / 可读屏 */
+.bvp-fav__check {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  opacity: 0;
+}
+
+.bvp-fav__box {
+  display: grid;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  color: transparent;
+  border: 1.5px solid var(--bew-fill-4);
+  border-radius: 4px;
+  place-items: center;
+}
+
+.bvp-fav__box svg {
+  width: 12px;
+  height: 12px;
+}
+
+.bvp-fav__row.is-checked .bvp-fav__box {
+  color: var(--bew-text-on-theme, #fff);
+  background: var(--bew-theme-color, var(--bew-bili-blue, hsl(195deg 100% 42%)));
+  border-color: transparent;
+}
+
+.bvp-fav__check:focus-visible + .bvp-fav__box {
+  outline: var(--bew-focus-ring-width, 2px) solid var(--bew-theme-color, hsl(195deg 100% 42%));
+  outline-offset: var(--bew-focus-ring-offset, 2px);
+}
+
+.bvp-fav__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--bew-fs-secondary, 13px);
+  color: var(--bew-text-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bvp-fav__count {
+  flex: 0 0 auto;
+  font-size: var(--bew-fs-micro, 12px);
+  font-variant-numeric: tabular-nums;
+  color: var(--bew-text-3);
+}
+
+/* 加载 / 空 / 登录 / 错误 */
+.bvp-fav__hint,
+.bvp-fav__state {
+  padding: 14px 8px;
+  font-size: var(--bew-fs-secondary, 13px);
+  color: var(--bew-text-3);
+  text-align: center;
+}
+
+.bvp-fav__state-title {
+  margin-bottom: 4px;
+  font-size: var(--bew-fs-body, 14.8px);
+  font-weight: var(--bew-fw-medium, 500);
+  color: var(--bew-text-1);
+}
+
+.bvp-fav__state-hint {
+  font-size: var(--bew-fs-secondary, 13px);
+  line-height: 1.6;
+  color: var(--bew-text-3);
+}
+
+.bvp-fav__retry {
+  height: 28px;
+  padding: 0 14px;
+  margin-top: 10px;
+  font-size: var(--bew-fs-secondary, 13px);
+  color: var(--bew-text-1);
+  cursor: pointer;
+  background: var(--bew-fill-2);
+  border: 0;
+  border-radius: var(--bew-radius-pill, 999px);
+}
+
+.bvp-fav__retry:hover,
+.bvp-fav__retry:focus-visible {
+  background: var(--bew-fill-3);
+}
+
+/* 底部 */
+.bvp-fav__foot {
+  display: flex;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--bew-border-color);
+}
+
+.bvp-fav__summary {
+  flex: 1 1 100%;
+  font-size: var(--bew-fs-micro, 12px);
+  color: var(--bew-text-3);
+}
+
+.bvp-fav__actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin-left: auto;
+}
+
+.bvp-fav__link {
+  height: 28px;
+  padding: 0 10px;
+  font-size: var(--bew-fs-secondary, 13px);
+  color: var(--bew-text-2);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: var(--bew-radius-sm, 6px);
+}
+
+.bvp-fav__link:hover,
+.bvp-fav__link:focus-visible {
+  color: var(--bew-text-1);
+  background: var(--bew-fill-1);
+}
+
+.bvp-fav__save {
+  height: 28px;
+  padding: 0 16px;
+  font-size: var(--bew-fs-secondary, 13px);
+  font-weight: var(--bew-fw-medium, 500);
+  color: var(--bew-text-on-theme, #fff);
+  cursor: pointer;
+  background: var(--bew-theme-color, var(--bew-bili-blue, hsl(195deg 100% 42%)));
+  border: 0;
+  border-radius: var(--bew-radius-pill, 999px);
+}
+
+.bvp-fav__save:hover,
+.bvp-fav__save:focus-visible {
+  filter: brightness(1.08);
+}
+
+.bvp-fav__save:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
+/* 新建收藏夹表单 */
+.bvp-fav__create {
+  display: flex;
+  flex: 1 1 100%;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bvp-fav__input {
+  width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  font-size: var(--bew-fs-secondary, 13px);
+  color: var(--bew-text-1);
+  background: var(--bew-fill-1);
+  border: 1px solid var(--bew-border-color);
+  border-radius: var(--bew-radius-sm, 6px);
+  outline: none;
+}
+
+.bvp-fav__input::placeholder {
+  color: var(--bew-text-4);
+}
+
+.bvp-fav__input:focus {
+  border-color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195deg 100% 42%)));
+}
+
+.bvp-fav__error {
+  flex: 1 1 100%;
+  font-size: var(--bew-fs-micro, 12px);
+  line-height: 1.5;
+  color: var(--bew-error-color);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bvp-fav {
+    animation: none;
+  }
+}

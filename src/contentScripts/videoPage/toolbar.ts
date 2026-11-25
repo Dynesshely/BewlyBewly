@@ -11,10 +11,21 @@
  */
 
 import { showToast } from './actions'
+import { closeFavPanel, openFavPanel } from './favPanel/panel'
 import { bumpStatDelta } from './statDelta'
 
 const TOOLBAR_ID = 'bewly-toolbar'
 const TOOLBAR_HOST_SELECTOR = '#arc_toolbar_report'
+
+/**
+ * 收藏按钮（第 154 轮自绘收藏面板的锚点）。
+ *
+ * 每次现查而不是缓存节点：工具栏会按「动作 + 激活态」签名整块重绘，
+ * 旧节点随时可能脱离文档。
+ */
+function favButton(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(`#${TOOLBAR_ID} [data-action="fav"]`)
+}
 
 interface StatData {
   view?: number
@@ -254,6 +265,33 @@ function flipOptimistic(host: HTMLElement, kind: string): void {
   optimisticCache.set(key, next)
   lastSignature = ''
   syncToolbar()
+}
+
+/**
+ * 收藏面板保存成功后的状态落地（第 154 轮）。
+ *
+ * 面板自己提交 deal，所以这里不再翻转、只**对齐**：
+ * 收藏态变了才 bumpStatDelta（信息栏 +1 / −1），并让 relation 缓存失效后重查一次。
+ */
+function applyFavoriteState(host: HTMLElement, favorited: boolean): void {
+  const key = bvidKey()
+  if (!key)
+    return
+  const current = effectiveState(host)
+  if (current.favorited !== favorited) {
+    optimisticCache.set(key, {
+      ...current,
+      favorited,
+      at: Date.now(),
+    })
+    bumpStatDelta('favorite', favorited
+      ? 1
+      : -1)
+  }
+  relationCache.delete(key)
+  lastSignature = ''
+  syncToolbar()
+  void refreshRelation()
 }
 
 /**
@@ -550,10 +588,25 @@ function renderToolbar(host: HTMLElement): void {
       button.title = action.label
       // 第 153 轮：去掉计数；点赞额外挂一个动画容器（原版点赞图标容器 + 我们的关键帧）
       button.innerHTML = `<span class="bvp-toolbar__fx" aria-hidden="true"></span>${action.icon}<span class="bvp-toolbar__label">${action.label}</span>`
+      // 收藏按钮打开的是自绘 dialog（第 154 轮）：补上弹出层语义
+      if (action.key === 'fav') {
+        button.setAttribute('aria-haspopup', 'dialog')
+        button.setAttribute('aria-expanded', 'false')
+      }
       button.addEventListener('click', (event) => {
         event.stopPropagation()
-        // 第 86 轮：三个可切换动作先做乐观更新，让用户立刻看到状态变化
-        if (action.key === 'like' || action.key === 'coin' || action.key === 'fav')
+        // 第 154 轮：收藏改为**自绘面板**，不再转发生成原生 .video-fav 的 click
+        // （原生收藏夹弹窗偶现不显示，用户反馈点了没反应）
+        if (action.key === 'fav') {
+          void openFavPanel(button, {
+            resolveAid: ensureAid,
+            resolveAnchor: favButton,
+            onSaved: favorited => applyFavoriteState(host, favorited),
+          })
+          return
+        }
+        // 第 86 轮：可切换动作先做乐观更新，让用户立刻看到状态变化
+        if (action.key === 'like' || action.key === 'coin')
           flipOptimistic(host, action.key)
         if (action.key === 'like' && optimisticCache.get(bvidKey())?.liked) {
           // flipOptimistic 会触发同步重绘（旧按钮被替换），所以下一帧再拿新节点播动画
@@ -565,7 +618,7 @@ function renderToolbar(host: HTMLElement): void {
           })
         }
         void forwardToNative(host, action).then(() => {
-          if (action.key === 'like' || action.key === 'coin' || action.key === 'fav') {
+          if (action.key === 'like' || action.key === 'coin') {
             void verifyAction(action.key)
           }
           else {
@@ -638,6 +691,8 @@ export function setupToolbar(): () => void {
 
 export function teardownToolbar(): void {
   stopBridge()
+  // 面板是挂在 body 上的浮层，卸载工具栏时必须一起收起（否则离开视频页会残留）
+  closeFavPanel()
   resetToolbar()
   bridgedStat = null
   bridgedBvid = ''

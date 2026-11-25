@@ -541,6 +541,47 @@ function handleOsScroll() {
   })
 }
 
+/**
+ * 第 154 轮：在视频页点推荐视频、用抽屉预览时，**原页面的视频必须暂停**，
+ * 否则两个声音一起响（用户反馈）。
+ *
+ * 只暂停「当时正在播」的媒体，并记下来；关闭抽屉时恢复，避免把 B 站自动播放
+ * 或用户手动暂停的状态搞乱。
+ */
+const drawerPausedMedia: HTMLMediaElement[] = []
+
+function pausePageMediaForDrawer(): void {
+  drawerPausedMedia.length = 0
+  try {
+    document.querySelectorAll<HTMLMediaElement>('video, audio').forEach((media) => {
+      try {
+        if (!media.paused && !media.ended) {
+          drawerPausedMedia.push(media)
+          media.pause()
+        }
+      }
+      catch {}
+    })
+  }
+  catch {}
+}
+
+function resumePageMediaAfterDrawer(): void {
+  const list = drawerPausedMedia.splice(0)
+  for (const media of list) {
+    try {
+      if (media.isConnected && media.paused)
+        void media.play().catch(() => {})
+    }
+    catch {}
+  }
+}
+
+function closeIframeDrawer(): void {
+  showIframeDrawer.value = false
+  resumePageMediaAfterDrawer()
+}
+
 function openIframeDrawer(url: string) {
   const isSameOrigin = (origin: URL, destination: URL) =>
     origin.protocol === destination.protocol && origin.host === destination.host && origin.port === destination.port
@@ -584,6 +625,8 @@ function openIframeDrawer(url: string) {
     return
   }
 
+  // 打开抽屉前先暂停原页面正在播的视频（关闭时恢复）
+  pausePageMediaForDrawer()
   iframeDrawerURL.value = url
   showIframeDrawer.value = true
 }
@@ -770,7 +813,7 @@ onUnmounted(() => {
       v-if="showIframeDrawer"
       ref="iframeDrawerRef"
       :url="iframeDrawerURL"
-      @close="showIframeDrawer = false"
+      @close="closeIframeDrawer"
     />
 
     <KeyboardShortcutHelp v-if="showKeyboardHelp" @close="showKeyboardHelp = false" />

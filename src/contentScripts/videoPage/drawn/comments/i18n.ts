@@ -19,6 +19,43 @@ export interface CommentTimeLabels {
   daysAgo: string
 }
 
+/**
+ * 自绘弹幕列表的文案（第 158 轮）。
+ *
+ * 与评论列表分开一组：弹幕是表格式三列（时间 / 内容 / 发送时间），
+ * 需要的文案完全不同（表头、总条数、搜索、刷新、空态）。
+ */
+export interface DanmakuLabels {
+  /** 工具条：总条数（`{loaded}` 已加载、`{total}` 全站总数） */
+  countText: string
+  /** 视频总弹幕数拿不到时的条数文案（只用 `{loaded}`） */
+  countTextOnly: string
+  /** 搜索激活时的条数文案（`{loaded}` 匹配数 / `{all}` 已加载总数） */
+  filteredText: string
+  /** 表格三列表头 */
+  colTime: string
+  colContent: string
+  colSentAt: string
+  /** 搜索框 */
+  searchPlaceholder: string
+  searchClear: string
+  /** 搜索无结果 */
+  searchEmpty: string
+  /** 刷新按钮 */
+  refresh: string
+  /** 空态（接口成功但 0 条） */
+  emptyTitle: string
+  emptyDescription: string
+  /** 拿不到 cid 的空态 */
+  noCidTitle: string
+  noCidDescription: string
+  /** 加载失败 */
+  errorTitle: string
+  retry: string
+  /** 时间列的无障碍名称（`{time}` 是 mm:ss） */
+  seekTo: string
+}
+
 export interface CommentDrawnMessages {
   /** 排序 tab */
   sortHot: string
@@ -26,8 +63,10 @@ export interface CommentDrawnMessages {
   commentsTab: string
   /** 主面板 tab：弹幕（第 128 轮） */
   danmakuTab: string
-  /** 弹幕列表缺失时的提示（第 128 轮） */
+  /** 弹幕列表缺失时的提示（第 128 轮，第 158 轮起改为自绘列表的兜底文案） */
   danmakuMissing: string
+  /** 第 158 轮：自绘弹幕列表的表头与状态文案 */
+  danmaku: DanmakuLabels
   sortLatest: string
   /** `{count}` 是总条数文本 */
   total: string
@@ -75,6 +114,25 @@ const CMN_CN: CommentDrawnMessages = {
   commentsTab: '评论',
   danmakuTab: '弹幕',
   danmakuMissing: '这个视频没有弹幕列表',
+  danmaku: {
+    countText: '已加载 {loaded} 条 · 全站 {total} 条',
+    countTextOnly: '已加载 {loaded} 条弹幕',
+    filteredText: '匹配 {loaded} / {all} 条',
+    colTime: '时间',
+    colContent: '弹幕内容',
+    colSentAt: '发送时间',
+    searchPlaceholder: '搜索弹幕内容',
+    searchClear: '清除搜索',
+    searchEmpty: '没有匹配的弹幕',
+    refresh: '刷新',
+    emptyTitle: '这个视频还没有弹幕',
+    emptyDescription: '等第一条弹幕出现吧。',
+    noCidTitle: '拿不到视频 cid',
+    noCidDescription: '页面数据还没就绪，稍后重试一次。',
+    errorTitle: '弹幕加载失败',
+    retry: '重试',
+    seekTo: '跳转到 {time}',
+  },
   sortLatest: '按时间',
   total: '{count} 条评论',
   loadingMore: '加载中…',
@@ -119,6 +177,25 @@ const CMN_TW: CommentDrawnMessages = {
   commentsTab: '評論',
   danmakuTab: '彈幕',
   danmakuMissing: '這個影片沒有彈幕列表',
+  danmaku: {
+    countText: '已載入 {loaded} 條 · 全站 {total} 條',
+    countTextOnly: '已載入 {loaded} 條彈幕',
+    filteredText: '符合 {loaded} / {all} 條',
+    colTime: '時間',
+    colContent: '彈幕內容',
+    colSentAt: '發送時間',
+    searchPlaceholder: '搜尋彈幕內容',
+    searchClear: '清除搜尋',
+    searchEmpty: '沒有符合的彈幕',
+    refresh: '重新載入',
+    emptyTitle: '這個影片還沒有彈幕',
+    emptyDescription: '等第一條彈幕出現吧。',
+    noCidTitle: '拿不到影片 cid',
+    noCidDescription: '頁面資料還沒就緒，稍後再試一次。',
+    errorTitle: '彈幕載入失敗',
+    retry: '重試',
+    seekTo: '跳轉到 {time}',
+  },
   sortLatest: '按時間',
   total: '{count} 則留言',
   loadingMore: '載入中…',
@@ -164,6 +241,25 @@ const JYUT: CommentDrawnMessages = {
   commentsTab: '留言',
   danmakuTab: '彈幕',
   danmakuMissing: '呢條片冇彈幕列表',
+  danmaku: {
+    countText: '已經載入 {loaded} 條 · 全站 {total} 條',
+    countTextOnly: '已經載入 {loaded} 條彈幕',
+    filteredText: '夾到 {loaded} / {all} 條',
+    colTime: '時間',
+    colContent: '彈幕內容',
+    colSentAt: '發送時間',
+    searchPlaceholder: '搵彈幕內容',
+    searchClear: '清走搜尋',
+    searchEmpty: '冇夾嘅彈幕',
+    refresh: '再載入',
+    emptyTitle: '呢條片仲未有彈幕',
+    emptyDescription: '等第一條彈幕出現啦。',
+    noCidTitle: '搵唔到條片嘅 cid',
+    noCidDescription: '頁面資料仲未準備好，遲啲再試。',
+    errorTitle: '彈幕載入失敗',
+    retry: '再試一次',
+    seekTo: '跳去 {time}',
+  },
   sortLatest: '按時間',
   total: '{count} 條留言',
   loadingMore: '載入緊…',
@@ -204,6 +300,25 @@ const EN: CommentDrawnMessages = {
   commentsTab: 'Comments',
   danmakuTab: 'Danmaku',
   danmakuMissing: 'No danmaku list for this video',
+  danmaku: {
+    countText: '{loaded} loaded · {total} in total',
+    countTextOnly: '{loaded} danmaku loaded',
+    filteredText: '{loaded} of {all} matched',
+    colTime: 'Time',
+    colContent: 'Danmaku',
+    colSentAt: 'Sent at',
+    searchPlaceholder: 'Search danmaku',
+    searchClear: 'Clear search',
+    searchEmpty: 'No danmaku matches',
+    refresh: 'Refresh',
+    emptyTitle: 'No danmaku for this video yet',
+    emptyDescription: 'Wait for the first danmaku to show up.',
+    noCidTitle: 'Video cid unavailable',
+    noCidDescription: 'Page data is not ready yet, please retry in a moment.',
+    errorTitle: 'Failed to load danmaku',
+    retry: 'Retry',
+    seekTo: 'Jump to {time}',
+  },
   sortLatest: 'Newest',
   total: '{count} comments',
   loadingMore: 'Loading…',
@@ -261,4 +376,21 @@ export function useCommentDrawnI18n() {
 /** 简单占位符替换（`{count}` / `{n}`） */
 export function fillTemplate(template: string, value: number | string): string {
   return template.replace(/\{(?:count|n)\}/g, String(value))
+}
+
+/**
+ * 具名占位符替换（第 158 轮）：`{loaded}` / `{total}` / `{time}` 这类多占位文案。
+ *
+ * 缺失的键原样保留（`{total}` 拿不到时组件会换成 {@link DanmakuLabels.countTextOnly}，
+ * 不会显示成空格）。数字按千分位分组，与工具条的「15.3 万」形成互补。
+ */
+export function fillNamed(template: string, values: Record<string, number | string>): string {
+  return template.replace(/\{(\w+)\}/g, (whole, key: string) => {
+    if (!(key in values))
+      return whole
+    const value = values[key]
+    return typeof value === 'number'
+      ? value.toLocaleString('en-US')
+      : String(value)
+  })
 }

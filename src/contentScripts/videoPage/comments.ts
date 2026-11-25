@@ -1158,6 +1158,13 @@ function buildEmpty(): HTMLElement {
  * 值不变不写：骨架 / 空态节点存在与否就是状态，不做无意义 DOM 操作。
  */
 function syncCommentPlaceholder(threadCount: number): void {
+  // 第 158 轮：自绘评论区接管后，原生线程被我们隐藏 → 这里的线程数恒为 0，
+  // 于是「还没有评论」空态会被插进评论列，明明我们的列表已经加载出来了（用户截图）。
+  // 自绘层有自己的骨架 / 空态，这里直接退出并清掉占位节点。
+  if (isCommentDrawnActive()) {
+    removeCommentPlaceholder()
+    return
+  }
   const host = getCommentsHost()
   const app = document.getElementById('commentapp')
   const column = getCommentColumnContainer()

@@ -5573,3 +5573,41 @@ html.bewly-video-fixed #viewbox_report[data-bewly-info-moved] {
     transform: none;
   }
 }
+
+/* ===== 弹幕列表（自绘） ===== */
+/*
+ * 第 158 轮：弹幕标签页改成自绘列表（数据走官方 `/x/v1/dm/list.so`），
+ * 不再搬 / 遮盖原生 `.bui-collapse-wrap`。原生那一套留在原位即可：
+ * 这里只把它**压平**（高度归零、内部溢出裁掉），既不占位也不再藏到视口外——
+ * 上一版 `danmakuMove.ts` 写的 `left: -20000px` 内联样式已随文件一起删除。
+ */
+
+/* 弹幕宿主整体压平：高度 0、无边距、不参与交互 */
+html.bewly-comment-drawn #danmukuBox,
+html.bewly-comment-drawn .danmaku-wrap,
+html.bewly-comment-drawn #danmukuBox .bui-collapse-wrap {
+  height: 0 !important;
+  min-height: 0 !important;
+  max-height: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  background: transparent !important;
+  border: 0 !important;
+}
+
+/* 外层容器（真机 20px 空条）：没有别的子节点参与布局时一并压平 */
+html.bewly-comment-drawn .video-pod-above-modules:has(#danmukuBox) {
+  height: 0 !important;
+  min-height: 0 !important;
+  margin-bottom: 0 !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  overflow: hidden !important;
+}
+
+/* 自绘弹幕工具条的搜索框：去掉 type=search 的原生清除按钮（我们画了自己的） */
+html.bewly-comment-drawn .bcd-danmaku__search-input::-webkit-search-cancel-button,
+html.bewly-comment-drawn .bcd-danmaku__search-input::-webkit-search-decoration {
+  appearance: none;
+}

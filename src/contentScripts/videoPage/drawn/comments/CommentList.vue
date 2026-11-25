@@ -11,13 +11,22 @@
  *
  * 数据全部来自 `./fetcher`，本组件**不读原生 DOM**。
  */
+import type { DanmakuItem } from './danmakuList'
 import type { CommentItem, CommentSort } from './types'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommentComposer from './CommentComposer.vue'
 import CommentThread from './CommentThread.vue'
-import { createDanmakuOverlay, findDanmakuWrap } from './danmakuMove'
+import {
+  clearDanmakuCache,
+  DanmakuApiError,
+  formatDanmakuSentAt,
+  formatDanmakuTime,
+  loadDanmaku,
+  reloadDanmaku,
+  seekPlayerTo,
+} from './danmakuList'
 import { fetchComments } from './fetcher'
-import { fillTemplate, useCommentDrawnI18n } from './i18n'
+import { fillNamed, fillTemplate, useCommentDrawnI18n } from './i18n'
 import { formatCount } from './utils'
 
 const props = defineProps<{
@@ -54,11 +63,12 @@ const page = ref((props.initialItems?.length ?? 0) > 0
 const onlyUp = ref(false)
 
 /**
- * 主面板：「评论」还是「弹幕」（第 128 轮）。
+ * 主面板：「评论」还是「弹幕」（第 128 轮，第 158 轮改用自绘）。
  *
- * 用户要求把原生「弹幕列表」和评论区做成同一个区域的两个标签页 ——
- * 弹幕列表是 B 站原生的折叠组件（懒加载），这里把它整块搬进 `.bcd-danmaku-slot`，
- * 切走时保持搬走状态（不反复搬，避免触发 B 站重新渲染）。
+ * 第 128~147 轮是「把原生弹幕列表搬 / 盖进这个标签页」，一路踩坑（better-scroll 换父级后
+ * 尺寸爆炸 → 退化成 fixed 遮盖层）。第 158 轮起彻底不碰原生 DOM：
+ * 弹幕走官方 XML 接口自绘表格列表（`./danmakuList`），原生容器由
+ * `videoPage.scss` 里的「压平」规则收掉高度。
  */
 type MainPanel = 'comments' | 'danmaku'
 const PANEL_STORAGE_KEY = 'bewly-comment-panel'
@@ -72,10 +82,24 @@ const panel = ref<MainPanel>((() => {
     return 'comments'
   }
 })())
-/** 第 133 轮：fixed 定位覆盖层的句柄（不再搬 DOM） */
-let danmakuOverlay: ReturnType<typeof createDanmakuOverlay> = null
-const danmakuSlotRef = ref<HTMLElement | null>(null)
-const danmakuState = ref<'idle' | 'moved' | 'missing'>('idle')
+/**
+ * 第 158 轮：弹幕改成**自绘列表**（数据走官方 XML 接口），不再搬 / 遮盖原生 DOM。
+ *
+ * 三态与评论列表一致：加载中（骨架）/ 失败（可重试）/ 空态（含「拿不到 cid」）。
+ */
+const danmaku = ref<DanmakuItem[]>([])
+/** 加载状态：idle 未开始、loading 请求中、ready 有数据、empty 接口 0 条、error 失败 */
+const danmakuStatus = ref<'idle' | 'loading' | 'ready' | 'empty' | 'error'>('idle')
+/** 失败原因（失败态 / 空态副文案） */
+const danmakuError = ref('')
+/** 拿不到 cid 是单独的空态：文案与重试提示都不一样 */
+const danmakuNoCid = ref(false)
+/** 视频全站弹幕数（`stat.danmaku`；拿不到为 null，工具条只显示已加载条数） */
+const danmakuSiteTotal = ref<number | null>(null)
+/** 搜索关键词（只过滤已加载条目，不发请求） */
+const danmakuQuery = ref('')
+/** 正在刷新（刷新按钮禁用 + 文案） */
+const danmakuRefreshing = ref(false)
 
 function switchPanel(next: MainPanel): void {
   panel.value = next
@@ -85,104 +109,91 @@ function switchPanel(next: MainPanel): void {
   catch {
     // sessionStorage 不可用时忽略
   }
-  if (next === 'danmaku') {
-    void ensureDanmakuOverlay().then((ok) => {
-      const slot = danmakuSlotRef.value
-      if (ok && slot)
-        danmakuOverlay?.show(slot)
+  // 切到弹幕且还没加载过 → 拉一次（同 cid 命中缓存时不会再发请求）
+  if (next === 'danmaku' && danmakuStatus.value === 'idle')
+    void ensureDanmaku()
+}
+
+/**
+ * 拉一次弹幕（第 158 轮）。
+ *
+ * 与评论列表的 `loadPage` 一样是「状态机 + 不吞错」：接口失败 / 拿不到 cid 都落到
+ * 明确的可重试状态，不会静默空白。同一 cid 已加载时走 `danmakuList` 的缓存，
+ * **再切回「弹幕」标签不会再发请求**（本轮验证要求：接口只发一次）。
+ */
+async function ensureDanmaku(options: { force?: boolean } = {}): Promise<void> {
+  if (danmakuStatus.value === 'loading')
+    return
+  danmakuStatus.value = 'loading'
+  danmakuError.value = ''
+  danmakuNoCid.value = false
+  if (options.force)
+    danmakuRefreshing.value = true
+  try {
+    const result = options.force
+      ? await reloadDanmaku()
+      : await loadDanmaku()
+    danmaku.value = result.items
+    danmakuSiteTotal.value = result.siteTotal
+    danmakuStatus.value = result.items.length ? 'ready' : 'empty'
+    // 调试属性：任何环境都能读（content script 的 console 用户抓不到）
+    document.documentElement.dataset.bewlyDanmakuList
+      = `ok(cid=${result.cid},loaded=${result.items.length},total=${result.siteTotal ?? '?'})`
+  }
+  catch (error) {
+    danmaku.value = []
+    danmakuError.value = (error as Error)?.message || t.value.danmaku.errorTitle
+    danmakuNoCid.value = error instanceof DanmakuApiError && /cid/i.test(danmakuError.value)
+    danmakuStatus.value = 'error'
+    document.documentElement.dataset.bewlyDanmakuList = `error(${danmakuError.value})`
+  }
+  finally {
+    danmakuRefreshing.value = false
+  }
+}
+
+/** 弹幕面板的重试 / 刷新 */
+function refreshDanmaku(): void {
+  void ensureDanmaku({ force: true })
+}
+
+/** 点击时间列：跳播放器到该时间点（不改变当前标签页 / 播放状态） */
+function seekToDanmaku(item: DanmakuItem): void {
+  seekPlayerTo(item.time)
+}
+
+/** 搜索过滤后的弹幕 */
+const filteredDanmaku = computed(() => {
+  const keyword = danmakuQuery.value.trim().toLowerCase()
+  if (!keyword)
+    return danmaku.value
+  return danmaku.value.filter(item => item.content.toLowerCase().includes(keyword))
+})
+
+/** 工具条条数文案（有全站总数时给「已加载 N / 全站 M」；搜索时给「匹配 N / 总数」） */
+const danmakuCountText = computed(() => {
+  const labels = t.value.danmaku
+  // 还没拿到任何条目（加载中 / 失败 / 空态）：工具条不显示「已加载 0 条」这类废话
+  if (!danmaku.value.length)
+    return ''
+  if (danmakuQuery.value.trim()) {
+    return fillNamed(labels.filteredText, {
+      loaded: filteredDanmaku.value.length,
+      all: danmaku.value.length,
     })
   }
-  else {
-    danmakuOverlay?.hide()
+  const loaded = danmaku.value.length
+  if (danmakuSiteTotal.value !== null && danmakuSiteTotal.value > 0) {
+    return fillNamed(labels.countText, {
+      loaded,
+      total: danmakuSiteTotal.value,
+    })
   }
-}
+  return fillNamed(labels.countTextOnly, { loaded })
+})
 
-/**
- * 重试 + DOM 观察（第 130 轮）。
- *
- * 真机诊断：`dataset.bewlyDanmakuMove` 停在 `not-found(try=20)` ——
- * 20 × 500ms = 10 秒内 `findDanmakuWrap()` 一直返回 null，
- * 但 30 秒后手动查同一批选择器**全部命中**。
- * 结论：弹幕容器比评论区晚很多才渲染（B 站在右列搬完 / 懒加载之后才插入），
- * 纯定时重试的窗口不够，而且固定轮询也不优雅。
- * 改成 **MutationObserver 监听 body 子树**：容器一出现就立刻搬，最多观察 90 秒。
- */
-let danmakuRetryTimer: number | null = null
-let danmakuObserver: MutationObserver | null = null
-let danmakuRetryCount = 0
-const DANMAKU_RETRY_MAX = 90
-const DANMAKU_RETRY_INTERVAL = 1000
-
-function stopDanmakuWatch(): void {
-  if (danmakuRetryTimer !== null) {
-    window.clearTimeout(danmakuRetryTimer)
-    danmakuRetryTimer = null
-  }
-  danmakuObserver?.disconnect()
-  danmakuObserver = null
-}
-
-function watchDanmakuArrival(): void {
-  if (danmakuObserver || danmakuOverlay)
-    return
-  danmakuObserver = new MutationObserver(() => {
-    if (danmakuOverlay || !danmakuSlotRef.value) {
-      stopDanmakuWatch()
-      return
-    }
-    if (findDanmakuWrap())
-      void ensureDanmakuOverlay()
-  })
-  danmakuObserver.observe(document.body, { childList: true, subtree: true })
-}
-
-/**
- * 第 133 轮（路线 A）：改成**不搬 DOM**，只把弹幕列表用 fixed 定位覆盖到 slot 上。
- *
- * 搬 DOM 的五轮（128~132）已经证明走不通：better-scroll 虚拟列表在换父级后
- * 尺寸算成 257184px、偏移 1761px，整个列表被顶到视口外，纯 CSS 压不住。
- * 现在节点留在原位，只把它的**可视位置**搬过来，B 站的尺寸计算环境不变。
- */
-async function ensureDanmakuOverlay(): Promise<boolean> {
-  const dbg = (reason: string): void => {
-    document.documentElement.dataset.bewlyDanmakuMove = reason
-  }
-  if (danmakuOverlay) {
-    dbg('ready')
-    return true
-  }
-  await nextTick()
-  const created = createDanmakuOverlay()
-  if (!created) {
-    dbg(`not-found(try=${danmakuRetryCount})`)
-    watchDanmakuArrival()
-    if (danmakuRetryCount < DANMAKU_RETRY_MAX) {
-      danmakuRetryCount += 1
-      danmakuRetryTimer = window.setTimeout(() => {
-        danmakuRetryTimer = null
-        void ensureDanmakuOverlay().then((ok) => {
-          if (ok && panel.value === 'danmaku')
-            danmakuOverlay?.show(danmakuSlotRef.value as HTMLElement)
-        })
-      }, DANMAKU_RETRY_INTERVAL)
-    }
-    else {
-      stopDanmakuWatch()
-      danmakuState.value = 'missing'
-    }
-    return false
-  }
-  danmakuRetryCount = 0
-  stopDanmakuWatch()
-  danmakuOverlay = created
-  // 第 145 轮：不管走哪条创建路径（首屏就在 / MutationObserver 重试 / 定时重试），
-  // 只要当前停在「评论」标签，就立刻把原生的折叠条收进视口外，避免它在评论区底部常驻。
-  if (panel.value !== 'danmaku')
-    created.hide()
-  danmakuState.value = 'moved'
-  dbg('overlay-ready')
-  return true
-}
+/** 弹幕面板的骨架行数 */
+const danmakuSkeletonCount = 12
 
 const skeletonCount = computed(() => props.skeletonCount ?? 5)
 
@@ -301,25 +312,17 @@ onMounted(async () => {
   if (!items.value.length)
     await loadPage(1)
   connectObserver()
-  // 第 145 轮：即使停在「评论」标签也要先建好覆盖层并立即隐藏。
-  // 否则原生折叠条会常驻在评论区底部（真机可见 91×23 的「弹幕列表」空条）。
-  await ensureDanmakuOverlay().then((ok) => {
-    if (!ok)
-      return
-    const slot = danmakuSlotRef.value
-    if (panel.value === 'danmaku' && slot)
-      danmakuOverlay?.show(slot)
-    else
-      danmakuOverlay?.hide()
-  })
+  // 第 158 轮：落在「弹幕」标签时立刻拉一次；停在「评论」则等用户切过去再拉
+  // （不提前请求，弹幕接口只会在真正需要时发一次）。
+  if (panel.value === 'danmaku')
+    void ensureDanmaku()
 })
 
 onBeforeUnmount(() => {
   observer?.disconnect()
   observer = null
-  stopDanmakuWatch()
-  danmakuOverlay?.destroy()
-  danmakuOverlay = null
+  // 第 158 轮：自绘弹幕缓存按 cid 键控，卸载时清掉，避免切视频后仍命中旧数据
+  clearDanmakuCache()
 })
 
 watch(() => props.aid, async () => {
@@ -359,6 +362,15 @@ defineExpose({
     failed.value = false
     await loadPage(1)
   },
+  /** 第 158 轮：弹幕面板的公开操作面（e2e / 调试 / 后续快捷键用） */
+  setPanel: (next: MainPanel) => switchPanel(next),
+  getPanel: () => panel.value,
+  /** 已加载的弹幕条目（过滤前） */
+  getDanmaku: () => danmaku.value,
+  /** 弹幕加载状态 */
+  getDanmakuStatus: () => danmakuStatus.value,
+  /** 重新拉弹幕（跳过缓存） */
+  reloadDanmaku: () => ensureDanmaku({ force: true }),
 })
 </script>
 
@@ -493,13 +505,138 @@ defineExpose({
       </p>
     </div>
 
-    <!-- 弹幕面板（第 128 轮）：原生弹幕列表整块搬进 `.bcd-danmaku-slot` -->
-    <!-- v-show 而非 v-if：slot 必须一直在 DOM 里，mountDanmaku 在挂载时就要能塞进去 -->
-    <div v-show="panel === 'danmaku'" class="bcd-danmaku-panel">
-      <div ref="danmakuSlotRef" class="bcd-danmaku-slot" />
-      <p v-if="danmakuState === 'missing'" class="bcd-list__state-text">
-        {{ t.danmakuMissing }}
-      </p>
+    <!--
+      弹幕面板（第 158 轮）：**自绘**表格式列表，数据走官方 `/x/v1/dm/list.so` XML 接口。
+      不再搬 / 遮盖原生 `.bui-collapse-wrap`（那套 better-scroll 虚拟列表已彻底移出本组件）。
+    -->
+    <div v-show="panel === 'danmaku'" class="bcd-danmaku-panel" data-bcd-danmaku-panel>
+      <!-- 顶部工具条：总条数 + 搜索 + 刷新 -->
+      <div class="bcd-danmaku__toolbar">
+        <span class="bcd-danmaku__count" data-bcd-danmaku-count>{{ danmakuCountText }}</span>
+        <span class="bcd-danmaku__spacer" />
+        <label class="bcd-danmaku__search" :class="{ 'is-active': danmakuQuery }">
+          <span class="bcd-danmaku__search-icon" aria-hidden="true">⌕</span>
+          <input
+            v-model="danmakuQuery"
+            type="search"
+            class="bcd-danmaku__search-input"
+            :placeholder="t.danmaku.searchPlaceholder"
+            :aria-label="t.danmaku.searchPlaceholder"
+            data-bcd-danmaku-search
+            :disabled="danmakuStatus !== 'ready'"
+          >
+          <button
+            v-if="danmakuQuery"
+            type="button"
+            class="bcd-danmaku__search-clear"
+            :title="t.danmaku.searchClear"
+            :aria-label="t.danmaku.searchClear"
+            @click="danmakuQuery = ''"
+          >
+            ×
+          </button>
+        </label>
+        <button
+          type="button"
+          class="bcd-danmaku__refresh"
+          :title="t.danmaku.refresh"
+          :aria-label="t.danmaku.refresh"
+          :disabled="danmakuStatus === 'loading' || danmakuRefreshing"
+          data-bcd-danmaku-refresh
+          @click="refreshDanmaku"
+        >
+          {{ t.danmaku.refresh }}
+        </button>
+      </div>
+
+      <!-- 加载中骨架 -->
+      <div
+        v-if="danmakuStatus === 'loading' || danmakuStatus === 'idle'"
+        class="bcd-danmaku__skeletons"
+        data-bcd-danmaku-skeleton
+        aria-hidden="true"
+      >
+        <div v-for="index in danmakuSkeletonCount" :key="index" class="bcd-danmaku__skeleton">
+          <span class="bcd-danmaku__skeleton-cell is-time" />
+          <span class="bcd-danmaku__skeleton-cell" />
+          <span class="bcd-danmaku__skeleton-cell is-sent" />
+        </div>
+      </div>
+
+      <!-- 失败态：拿不到 cid 与接口失败分开显示，都可重试 -->
+      <div v-else-if="danmakuStatus === 'error'" class="bcd-danmaku__state" data-bcd-danmaku-error>
+        <p class="bcd-danmaku__state-title">
+          {{ danmakuNoCid ? t.danmaku.noCidTitle : t.danmaku.errorTitle }}
+        </p>
+        <p class="bcd-danmaku__state-text">
+          {{ danmakuNoCid ? t.danmaku.noCidDescription : danmakuError }}
+        </p>
+        <button type="button" class="bcd-danmaku__retry" data-bcd-danmaku-retry @click="refreshDanmaku">
+          {{ t.danmaku.retry }}
+        </button>
+      </div>
+
+      <!-- 空态（接口成功但 0 条） -->
+      <div v-else-if="danmakuStatus === 'empty'" class="bcd-danmaku__state" data-bcd-danmaku-empty>
+        <p class="bcd-danmaku__state-title">
+          {{ t.danmaku.emptyTitle }}
+        </p>
+        <p class="bcd-danmaku__state-text">
+          {{ t.danmaku.emptyDescription }}
+        </p>
+        <button type="button" class="bcd-danmaku__retry" data-bcd-danmaku-retry @click="refreshDanmaku">
+          {{ t.danmaku.retry }}
+        </button>
+      </div>
+
+      <!-- 搜索无结果 -->
+      <div v-else-if="!filteredDanmaku.length" class="bcd-danmaku__state" data-bcd-danmaku-search-empty>
+        <p class="bcd-danmaku__state-title">
+          {{ t.danmaku.searchEmpty }}
+        </p>
+        <button type="button" class="bcd-danmaku__retry" @click="danmakuQuery = ''">
+          {{ t.danmaku.searchClear }}
+        </button>
+      </div>
+
+      <!-- 自绘列表：role="table" 语义，表头 sticky，行 hover 高亮 -->
+      <div v-else class="bcd-danmaku__scroll" data-bcd-danmaku-scroll>
+        <div class="bcd-danmaku__table" role="table" :aria-label="t.danmakuTab" :aria-rowcount="filteredDanmaku.length">
+          <div class="bcd-danmaku__head" role="row">
+            <span class="bcd-danmaku__cell is-time" role="columnheader">{{ t.danmaku.colTime }}</span>
+            <span class="bcd-danmaku__cell is-content" role="columnheader">{{ t.danmaku.colContent }}</span>
+            <span class="bcd-danmaku__cell is-sent" role="columnheader">{{ t.danmaku.colSentAt }}</span>
+          </div>
+          <div class="bcd-danmaku__body" role="rowgroup">
+            <div
+              v-for="(item, index) in filteredDanmaku"
+              :key="item.id"
+              class="bcd-danmaku__row"
+              :class="{ 'is-odd': index % 2 === 1 }"
+              role="row"
+              data-bcd-danmaku-row
+            >
+              <button
+                type="button"
+                class="bcd-danmaku__cell is-time bcd-danmaku__time"
+                role="cell"
+                :title="fillNamed(t.danmaku.seekTo, { time: formatDanmakuTime(item.time) })"
+                :aria-label="fillNamed(t.danmaku.seekTo, { time: formatDanmakuTime(item.time) })"
+                data-bcd-danmaku-seek
+                @click="seekToDanmaku(item)"
+              >
+                {{ formatDanmakuTime(item.time) }}
+              </button>
+              <span class="bcd-danmaku__cell is-content" role="cell" :title="item.content">
+                {{ item.content }}
+              </span>
+              <span class="bcd-danmaku__cell is-sent" role="cell">
+                {{ formatDanmakuSentAt(item.sentAt) }}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
 
     <!-- 自绘输入框：原生输入框在接管后拿不到（见 CommentComposer 顶部说明） -->
@@ -709,110 +846,297 @@ defineExpose({
   border-radius: 2px;
 }
 
-/* ===== 弹幕面板 ===== */
+/* ===== 弹幕面板（第 158 轮：自绘表格式列表） ===== */
 .bcd-danmaku-panel {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 8px;
-  min-height: 320px;
+  min-height: 0;
   padding: 8px 12px 12px;
   overflow: hidden;
 }
 
-/*
- * 第 133 轮：slot 里放的是 **fixed 定位的覆盖层**（不占文档流），
- * 所以 slot 自己的高度不能靠内容撑 —— 必须显式给一个最小高度，
- * 否则 panel → slot 的 flex 链会算出 0，覆盖层也就被定位成 0 高（真机踩过）。
- */
-.bcd-danmaku-slot {
+/* 三列栅格：时间 68px / 内容自适应 / 发送时间 106px */
+.bcd-danmaku__row,
+.bcd-danmaku__head,
+.bcd-danmaku__skeleton {
+  display: grid;
+  grid-template-columns: 68px minmax(0, 1fr) 106px;
+  gap: 8px;
+  align-items: center;
+}
+
+/* —— 工具条 —— */
+.bcd-danmaku__toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  align-items: center;
+  padding: 0 0 8px;
+  border-bottom: 1px solid var(--bew-fill-1);
+}
+
+.bcd-danmaku__count {
+  flex: 0 0 auto;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--bew-text-3);
+}
+
+.bcd-danmaku__spacer {
+  flex: 1 1 auto;
+}
+
+.bcd-danmaku__search {
+  display: flex;
+  flex: 0 1 220px;
+  gap: 4px;
+  align-items: center;
+  height: 26px;
+  padding: 0 8px;
+  background: var(--bew-fill-1);
+  border: 1px solid transparent;
+  border-radius: var(--bew-radius-sm, 8px);
+}
+
+.bcd-danmaku__search.is-active,
+.bcd-danmaku__search:focus-within {
+  border-color: var(--bew-border-color);
+  background: var(--bew-elevated);
+}
+
+.bcd-danmaku__search-icon {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--bew-text-3);
+}
+
+.bcd-danmaku__search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  color: var(--bew-text-1);
+  background: transparent;
+  border: 0;
+  outline: none;
+}
+
+.bcd-danmaku__search-input::placeholder {
+  color: var(--bew-text-3);
+}
+
+.bcd-danmaku__search-clear {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--bew-text-3);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+}
+
+.bcd-danmaku__search-clear:hover {
+  color: var(--bew-text-1);
+}
+
+.bcd-danmaku__refresh {
+  flex: 0 0 auto;
+  height: 26px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  color: var(--bew-text-2);
+  cursor: pointer;
+  background: var(--bew-fill-1);
+  border: 0;
+  border-radius: 13px;
+}
+
+.bcd-danmaku__refresh:hover:not(:disabled) {
+  color: var(--bew-text-1);
+  background: var(--bew-elevated);
+}
+
+.bcd-danmaku__refresh:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* —— 滚动容器：撑满剩余高度，内部自己滚 —— */
+.bcd-danmaku__scroll {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  min-height: 320px;
-  overflow: hidden;
-  border-radius: var(--bew-radius-sm, 8px);
-  /*
-   * 第 147 轮：这里原来给了 fill-1 底色，覆盖层透明时会在列表下方露出一整条灰底，
-   * 用户反馈「弹幕列表有一片区域的颜色还在，消不掉」就是它。
-   * 覆盖层自己会画背景（danmakuMove 的 skin），slot 只负责占位，不需要底色。
-   */
-  background: transparent;
+  min-height: 0;
+  margin-top: 4px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
-/* 搬进来的原生折叠容器：撑满 slot、内部自己滚 */
-.bcd-danmaku-slot > [data-bewly-danmaku-moved] {
-  display: flex !important;
+/* —— 表头 sticky —— */
+.bcd-danmaku__head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  padding: 6px 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--bew-text-3);
+  background: var(--bew-bg);
+  border-bottom: 1px solid var(--bew-border-color);
+}
+
+.bcd-danmaku__cell {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bcd-danmaku__cell.is-time {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.bcd-danmaku__cell.is-sent {
+  font-variant-numeric: tabular-nums;
+  color: var(--bew-text-3);
+  text-align: right;
+}
+
+.bcd-danmaku__body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+}
+
+/* —— 行 —— */
+.bcd-danmaku__row {
+  flex: 0 0 auto;
+  padding: 5px 4px;
+  font-size: 12.5px;
+  color: var(--bew-text-2);
+  border-bottom: 1px solid color-mix(in oklab, var(--bew-fill-1) 55%, transparent);
+}
+
+/* 斑马纹（第 158 轮可选加分项）：用极淡的填充色，暗色下自动跟随令牌 */
+.bcd-danmaku__row.is-odd {
+  background: color-mix(in oklab, var(--bew-fill-1) 40%, transparent);
+}
+
+.bcd-danmaku__row:hover {
+  color: var(--bew-text-1);
+  background: color-mix(in oklab, var(--bew-fill-1) 90%, transparent);
+}
+
+.bcd-danmaku__row .is-content {
+  color: var(--bew-text-1);
+}
+
+/* 时间列是按钮：等宽数字 + 下划线暗示可点，去掉原生 button 外观 */
+.bcd-danmaku__time {
+  padding: 0;
+  font-family: ui-monospace, sfmono-regular, "SF Mono", menlo, consolas, monospace;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--bew-theme-color, hsl(195 100% 42%));
+  text-align: right;
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 4px;
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 2px;
+}
+
+.bcd-danmaku__time:hover {
+  text-decoration-color: currentcolor;
+}
+
+/* 键盘可达：Tab 到时间列时显示焦点环 */
+.bcd-danmaku__time:focus-visible,
+.bcd-danmaku__refresh:focus-visible,
+.bcd-danmaku__retry:focus-visible,
+.bcd-danmaku__search-clear:focus-visible,
+.bcd-danmaku__search-input:focus-visible {
+  outline: 2px solid var(--bew-theme-color, hsl(195 100% 42%));
+  outline-offset: 2px;
+}
+
+/* —— 骨架 —— */
+.bcd-danmaku__skeletons {
+  display: flex;
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  background: transparent !important;
+  padding-top: 10px;
+  overflow: hidden;
 }
 
-/* ⚠️ 第 132 轮：弹幕列表用的是 **better-scroll 虚拟列表**。
-   搬进我们的容器后它按「容器高 = ul 全高」重算，把 ul 的 top 推到了 1761px
-   （视口外），用户于是只看到那块空态插画。
-   这里把内层列表钉回容器顶部：wrap 自己滚、ul 不再被 bscroll 整体位移。 */
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bui-long-list-wrap {
-  flex: 1 1 auto !important;
-  min-height: 0 !important;
-  height: auto !important;
-  max-height: none !important;
-  overflow-y: auto !important;
+.bcd-danmaku__skeleton {
+  flex: 0 0 auto;
+  padding: 6px 4px;
 }
 
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bui-long-list-list {
-  position: static !important;
-  top: auto !important;
-  margin: 0 !important;
-  transform: none !important;
+.bcd-danmaku__skeleton-cell {
+  height: 12px;
+  background: var(--bew-fill-1);
+  border-radius: 4px;
 }
 
-/* 空态插画：数据已经加载时不该再占位（B 站只在 load 前后切换） */
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bpx-player-dm-empty,
-.bcd-danmaku-slot [data-bewly-danmaku-moved] [class*="dm-empty"],
-.bcd-danmaku-slot [data-bewly-danmaku-moved] [class*="empty-holder"] {
-  display: none !important;
+.bcd-danmaku__skeleton-cell.is-time {
+  width: 40px;
+  margin-left: auto;
 }
 
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bui-collapse-body,
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bpx-player-wraplist {
+.bcd-danmaku__skeleton-cell.is-sent {
+  width: 78px;
+  margin-left: auto;
+}
+
+/* —— 三态 —— */
+.bcd-danmaku__state {
+  display: flex;
   flex: 1 1 auto;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
   min-height: 0;
-  max-height: none !important;
-  overflow-y: auto !important;
+  padding: 40px 0;
+  text-align: center;
 }
 
-/* ⚠️ 第 128 轮：折叠条必须钉成固定高度的单行。
-   搬进来后我们给 wrap 设了 height:100%，而原生的 .bui-collapse-header 是
-   display:block 且内部 SVG 没有任何尺寸约束 —— 实测箭头图标被拉伸成 790×790，
-   整条 header 撑到 814px 高，列表体被挤到视口外（用户看到的就是一个巨大的「>」）。 */
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bui-collapse-header {
-  display: flex !important;
-  flex: 0 0 auto !important;
-  align-items: center !important;
-  box-sizing: border-box !important;
-  height: 40px !important;
-  min-height: 40px !important;
-  max-height: 40px !important;
-  padding: 0 12px !important;
-  overflow: hidden !important;
+.bcd-danmaku__state-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--bew-text-2);
 }
 
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bui-collapse-arrow,
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .arrow-icon,
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bui-collapse-header svg {
-  flex: 0 0 auto !important;
-  width: 16px !important;
-  height: 16px !important;
-  min-width: 16px !important;
-  min-height: 16px !important;
-  max-width: 16px !important;
-  max-height: 16px !important;
+.bcd-danmaku__state-text {
+  max-width: 320px;
+  font-size: 12.5px;
+  color: var(--bew-text-3);
+  overflow-wrap: anywhere;
 }
 
-.bcd-danmaku-slot [data-bewly-danmaku-moved] .bui-collapse-arrow {
-  margin: 0 8px 0 auto !important;
+.bcd-danmaku__retry {
+  height: 28px;
+  padding: 0 16px;
+  font-size: 12.5px;
+  color: var(--bew-text-2);
+  cursor: pointer;
+  background: var(--bew-fill-1);
+  border: 0;
+  border-radius: 14px;
+}
+
+.bcd-danmaku__retry:hover {
+  color: var(--bew-text-1);
+  background: var(--bew-elevated);
 }
 
 .bcd-list__sentinel {

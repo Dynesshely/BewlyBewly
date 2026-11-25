@@ -1,22 +1,23 @@
 <script setup lang="ts">
 /**
- * 自绘评论输入框（第 110 轮）。
+ * 自绘评论输入框（第 110 轮，第 155 轮重做视觉）。
  *
  * # 为什么必须自绘（真机实测，2026-11-19）
  *
- * 本轮原始设计是「隐藏原生列表、保留原生输入框」。但真机验证（探针 out-12 / out-13）表明：
- * 扩展接管后 **原生 \`bili-comments\` 从未挂载** —— \`#commentapp\` 里始终是空的
- * （等 30s + 滚动到底 + 手动 \`createElement('bili-comments')\` 都无法让自定义元素升级，
- * \`customElements.get('bili-comments')\` 为 undefined，说明 B 站的评论组件脚本根本没加载到这一步）。
- * 上一版 \`commentList.ts\` 又给 \`#commentapp\` 写了 \`display:none\`，
- * 结果就是**页面上没有任何发评论入口**。
- *
- * 所以自绘层提供自己的输入框：已登录 → textarea + 字数计数 + 发布（Ctrl/⌘+Enter）；
+ * 本轮原始设计是「隐藏原生列表、保留原生输入框」。但真机验证表明扩展接管后
+ * **原生 `bili-comments` 从未挂载**，页面上没有任何发评论入口。
+ * 所以自绘层提供自己的输入框：已登录 → 头像 + 自适应 textarea + 字数 + 发布（Ctrl/⌘+Enter）；
  * 未登录 / 读不到 csrf → 「登录后可以发评论」+ 去登录。
  *
- * 数据走 \`/x/v2/reply/add\`（需要 cookie 里的 \`bili_jct\`）。
+ * 数据走 `/x/v2/reply/add`（需要 cookie 里的 `bili_jct`）。
+ *
+ * # 第 155 轮重做（用户反馈「发送区看起来还是原生的」）
+ *
+ * 旧版是一块裸 textarea：浏览器默认 resize 手柄、灰底、没有作者身份感。
+ * 现在改成「卡片 + 自己的头像 + 透明自适应输入 + 右下角胶囊按钮」，
+ * 并把原生 resize 手柄关掉（用户看起来像没接管）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { addComment, fetchSelfProfile, MAX_COMMENT_LENGTH } from './fetcher'
 import { useCommentDrawnI18n } from './i18n'
 
@@ -36,15 +37,44 @@ const submitting = ref(false)
 const errorText = ref('')
 const loggedIn = ref(false)
 const ready = ref(false)
+const avatar = ref('')
+const uname = ref('')
+const focused = ref(false)
+const textareaRef = ref<HTMLTextAreaElement | null>(null)
 
 const countText = computed(() => `${value.value.length}/${MAX_COMMENT_LENGTH}`)
 const canSubmit = computed(() => Boolean(value.value.trim()) && !submitting.value)
+const nearLimit = computed(() => value.value.length > MAX_COMMENT_LENGTH - 100)
+const initial = computed(() => (uname.value || '?').slice(0, 1).toUpperCase())
 
 onMounted(async () => {
   const self = await fetchSelfProfile()
   loggedIn.value = Boolean(self)
+  avatar.value = self?.face ?? ''
+  uname.value = self?.uname ?? ''
   ready.value = true
+  resize()
+  window.addEventListener('resize', resize)
 })
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', resize)
+})
+
+/** 自适应高度：2~8 行之间，避免把评论区挤没 */
+function resize(): void {
+  void nextTick(() => {
+    const el = textareaRef.value
+    if (!el)
+      return
+    el.style.height = 'auto'
+    const line = 20
+    const max = line * 8
+    el.style.height = `${Math.min(max, Math.max(line * 2, el.scrollHeight))}px`
+  })
+}
+
+watch(value, resize)
 
 async function submit(): Promise<void> {
   if (!canSubmit.value)
@@ -58,6 +88,7 @@ async function submit(): Promise<void> {
     return
   }
   value.value = ''
+  resize()
   emit('posted', { rpid: result.rpid })
 }
 
@@ -71,56 +102,62 @@ function onKeydown(event: KeyboardEvent): void {
 </script>
 
 <template>
-  <form class="bcd-compose" @submit.prevent="submit">
+  <form class="bcd-compose" :class="{ 'is-focused': focused }" @submit.prevent="submit">
     <template v-if="!ready">
       <span class="bcd-compose__hint">{{ t.loadingMore }}</span>
     </template>
+
     <template v-else-if="loggedIn">
-      <textarea
-        v-model="value"
-        class="bcd-compose__input"
-        rows="2"
-        :maxlength="MAX_COMMENT_LENGTH"
-        :placeholder="t.composerPlaceholder"
-        @keydown="onKeydown"
-      />
-      <div class="bcd-compose__row">
-        <span class="bcd-compose__count">{{ countText }}</span>
-        <span v-if="errorText" class="bcd-compose__error" role="alert">{{ errorText }}</span>
-        <button type="submit" class="bcd-compose__submit" :disabled="!canSubmit">
-          {{ submitting ? t.composerSubmitting : t.composerSubmit }}
-        </button>
+      <div class="bcd-compose__avatar" :title="uname">
+        <img
+          v-if="avatar" :src="avatar" alt="" loading="lazy" referrerpolicy="no-referrer"
+          @error="avatar = ''"
+        >
+        <span v-else aria-hidden="true">{{ initial }}</span>
+      </div>
+
+      <div class="bcd-compose__main">
+        <textarea
+          ref="textareaRef"
+          v-model="value"
+          class="bcd-compose__input"
+          rows="2"
+          :maxlength="MAX_COMMENT_LENGTH"
+          :placeholder="t.composerPlaceholder"
+          @focus="focused = true"
+          @blur="focused = false"
+          @keydown="onKeydown"
+        />
+        <div class="bcd-compose__row">
+          <span class="bcd-compose__count" :class="{ 'is-near-limit': nearLimit }">{{ countText }}</span>
+          <span v-if="errorText" class="bcd-compose__error" role="alert">{{ errorText }}</span>
+          <button type="submit" class="bcd-compose__submit" :disabled="!canSubmit">
+            {{ submitting ? t.composerSubmitting : t.composerSubmit }}
+          </button>
+        </div>
       </div>
     </template>
+
     <template v-else>
-      <span class="bcd-compose__hint">
-        {{ t.composerLoginHint }}
+      <div class="bcd-compose__avatar bcd-compose__avatar--guest" aria-hidden="true">
+        <span class="i-mingcute:user-3-line" />
+      </div>
+      <div class="bcd-compose__main bcd-compose__main--guest">
+        <span class="bcd-compose__hint">{{ t.composerLoginHint }}</span>
         <a class="bcd-compose__link" href="https://passport.bilibili.com/login" target="_blank" rel="noreferrer noopener">
           {{ t.composerLogin }}
         </a>
-      </span>
+      </div>
     </template>
   </form>
 </template>
 
 <style scoped>
 /**
- * 底部发送区（第 112 轮修）。
+ * 底部发送区（第 155 轮重做）。
  *
- * 原来只有 `flex: 0 0 auto` —— 在 `#bewly-comment-drawn` 拿到确定高度、列表内部滚动时
- * 它确实在底部；但一旦外层高度不确定（评论列被原生布局收缩/hover 展开），
- * 整个自绘块会跟着页面滚走，用户就看不到发送框了。
- * 加 `position: sticky; bottom: 0` 做双保险：外层是滚动容器时贴底，
- * 外层不是时退化成普通流式块，不会破坏布局。
- */
-/*
- * 第 129 轮：与评论区四周对齐。
- *
- * 原来发送区**左右撑满** `#bewly-comment-drawn`，而评论列表有 `padding: 0 12px`，
- * 于是发送框比评论宽出 14px（用户反馈「评论编辑区域与评论区四周贴合有问题」）。
- * 这里补 `margin-inline`，让输入框的左右边缘与评论正文对齐；
- * 背景同时换成**不透明**的 `--bew-bg`（深色下 `--bew-elevated` 可能带透明度，
- * 会让下面滚过去的评论透出来）。
+ * 结构：卡片（作者头像 + 输入 + 底部行）。仍然 sticky 贴底，
+ * 背景用不透明 --bew-bg，避免下方评论透出来。
  */
 .bcd-compose {
   position: sticky;
@@ -128,25 +165,76 @@ function onKeydown(event: KeyboardEvent): void {
   z-index: 2;
   display: flex;
   flex: 0 0 auto;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 0 12px;
+  padding: 10px;
+  background: var(--bew-elevated, #fff);
+  border: 1px solid var(--bew-border-color);
+  border-radius: var(--bew-radius, 10px);
+  box-shadow: var(--bew-shadow-1);
+  transition:
+    border-color 0.16s ease,
+    box-shadow 0.16s ease;
+}
+
+.bcd-compose.is-focused {
+  border-color: color-mix(in oklab, var(--bew-theme-color, #00a1d6) 45%, var(--bew-border-color));
+  box-shadow: 0 0 0 2px color-mix(in oklab, var(--bew-theme-color, #00a1d6) 14%, transparent);
+}
+
+.bcd-compose__avatar {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--bew-theme-color, #00a1d6);
+  border-radius: 50%;
+}
+
+.bcd-compose__avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.bcd-compose__avatar--guest {
+  font-size: 16px;
+  color: var(--bew-text-3);
+  background: var(--bew-fill-1);
+}
+
+.bcd-compose__main {
+  display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 6px;
-  margin: 0 12px;
-  padding: 8px 0 10px;
-  background: var(--bew-bg, #fff);
-  border-top: 1px solid var(--bew-fill-1);
-  backdrop-filter: var(--bew-filter-force-dark, none);
+  min-width: 0;
+}
+
+.bcd-compose__main--guest {
+  flex-direction: row;
+  gap: 8px;
+  align-items: center;
+  min-height: 34px;
 }
 
 .bcd-compose__input {
   box-sizing: border-box;
   width: 100%;
-  padding: 8px 10px;
+  padding: 6px 8px;
   font-family: inherit;
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 1.6;
   color: var(--bew-text-1);
-  resize: vertical;
-  background: var(--bew-fill-1);
+  resize: none;
+  background: transparent;
   border: 0;
   border-radius: 8px;
   outline: none;
@@ -165,6 +253,11 @@ function onKeydown(event: KeyboardEvent): void {
 .bcd-compose__count {
   font-size: 12px;
   color: var(--bew-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.bcd-compose__count.is-near-limit {
+  color: var(--bew-theme-color, #00a1d6);
 }
 
 .bcd-compose__error {
@@ -185,9 +278,13 @@ function onKeydown(event: KeyboardEvent): void {
   border-radius: 14px;
 }
 
+.bcd-compose__submit:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
 .bcd-compose__submit:disabled {
   cursor: not-allowed;
-  opacity: 0.5;
+  opacity: 0.45;
 }
 
 .bcd-compose__hint {
@@ -196,6 +293,13 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 .bcd-compose__link {
+  font-size: 12.5px;
   color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%)));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bcd-compose {
+    transition: none;
+  }
 }
 </style>

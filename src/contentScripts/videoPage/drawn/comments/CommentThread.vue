@@ -11,6 +11,7 @@
  */
 import type { CommentItem } from './types'
 import { computed, ref } from 'vue'
+import { openImageViewer } from '../../imageViewer'
 import { fetchReplies } from './fetcher'
 import { fillTemplate, useCommentDrawnI18n } from './i18n'
 import { avatarFallback, formatCommentTime, formatCount, splitMessage } from './utils'
@@ -22,6 +23,15 @@ const props = defineProps<{
 }>()
 
 const { t } = useCommentDrawnI18n()
+
+/** 第 155 轮：评论图片在当前页面内预览（带正文、缩放/旋转/切换），不再新标签打开 */
+function openPictures(index: number): void {
+  openImageViewer({
+    urls: props.item.pictures,
+    index,
+    caption: props.item.message,
+  })
+}
 
 /** 楼中楼展开状态 */
 const expanded = ref(false)
@@ -141,16 +151,16 @@ function loadMoreReplies(): void {
         class="bcd-thread__pictures"
         :class="item.pictures.length === 1 ? 'bcd-thread__pictures--single' : 'bcd-thread__pictures--multi'"
       >
-        <a
+        <button
           v-for="(src, index) in item.pictures"
           :key="index"
+          type="button"
           class="bcd-thread__picture"
-          :href="src"
-          target="_blank"
-          rel="noreferrer noopener"
+          :aria-label="`${t.picturesPreview} ${index + 1} / ${item.pictures.length}`"
+          @click="openPictures(index)"
         >
           <img :src="src" alt="" loading="lazy" referrerpolicy="no-referrer">
-        </a>
+        </button>
       </div>
 
       <div class="bcd-thread__meta">

@@ -5368,3 +5368,201 @@ html.bewly-video-fixed #viewbox_report[data-bewly-info-moved] {
     animation: none;
   }
 }
+
+/* ===== 图片查看器 v2（第 155 轮） =====
+   在既有 .bvp-viewer 基础上补：舞台、底部评论正文、工具栏（缩放/旋转/复位）、放大后拖拽。 */
+.bvp-viewer {
+  position: fixed !important;
+  inset: 0;
+  z-index: 2147483600 !important;
+}
+
+.bvp-viewer__stage {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.bvp-viewer__img {
+  max-width: min(92vw, 1600px);
+  max-height: 78vh;
+  cursor: grab;
+  user-select: none;
+  transition: transform 120ms ease;
+  touch-action: none;
+}
+
+.bvp-viewer__img.is-dragging {
+  cursor: grabbing;
+  transition: none;
+}
+
+.bvp-viewer.is-zoomed .bvp-viewer__img {
+  max-width: none;
+  max-height: none;
+}
+
+.bvp-viewer__zoom {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  padding: 2px 8px;
+  font-size: 12px;
+  color: var(--bew-text-2);
+  background: var(--bew-elevated);
+  border-radius: 999px;
+  transform: translateX(-50%);
+  font-variant-numeric: tabular-nums;
+}
+
+.bvp-viewer__caption {
+  position: absolute;
+  right: 50%;
+  bottom: 86px;
+  left: 50%;
+  box-sizing: border-box;
+  width: min(760px, 82vw);
+  max-height: 22vh;
+  padding: 10px 14px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--bew-text-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: color-mix(in oklab, var(--bew-bg) 82%, transparent);
+  border: 1px solid var(--bew-border-color);
+  border-radius: 10px;
+  transform: translateX(-50%);
+  backdrop-filter: blur(8px);
+}
+
+.bvp-viewer__toolbar {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bew-elevated);
+  border: 1px solid var(--bew-border-color);
+  border-radius: 999px;
+  box-shadow: var(--bew-shadow-2);
+  transform: translateX(-50%);
+}
+
+.bvp-viewer__btn {
+  display: grid;
+  width: 32px;
+  height: 32px;
+  font-size: 16px;
+  color: var(--bew-text-2);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+  place-items: center;
+}
+
+.bvp-viewer__btn:hover,
+.bvp-viewer__btn:focus-visible {
+  color: var(--bew-text-1);
+  background: var(--bew-fill-1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bvp-viewer__img {
+    transition: none;
+  }
+}
+
+/* ===== 图片查看器 v3（第 155 轮补丁） =====
+   1) 查看器容器改成不拦截点击（舞台/图片各自处理），避免遮罩盖住图片；
+   2) 图片默认完整显示（contain），放大后才允许溢出； */
+.bvp-viewer {
+  background: rgb(0 0 0 / 86%);
+}
+
+.bvp-viewer__stage {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+}
+
+.bvp-viewer__img {
+  position: relative;
+  z-index: 1;
+  max-width: min(92vw, 1600px);
+  max-height: 78vh;
+  object-fit: contain;
+  cursor: grab;
+}
+
+.bvp-viewer__img.is-dragging {
+  cursor: grabbing;
+}
+
+.bvp-viewer.is-zoomed .bvp-viewer__img {
+  max-width: none;
+  max-height: none;
+}
+
+.bvp-viewer__counter {
+  z-index: 2;
+  top: 16px;
+  bottom: auto;
+  padding: 2px 8px;
+  color: var(--bew-text-2);
+  background: var(--bew-elevated);
+  border-radius: 999px;
+  opacity: 1;
+}
+
+.bvp-viewer__caption {
+  z-index: 2;
+}
+
+.bvp-viewer__toolbar {
+  z-index: 2;
+}
+
+.bvp-viewer__close,
+.bvp-viewer__nav {
+  z-index: 3;
+}
+
+/* 评论图片缩略图：按钮化后去掉原生 button 的边框与默认光标 */
+.bcd-thread__picture {
+  display: block;
+  padding: 0;
+  overflow: hidden;
+  cursor: zoom-in;
+  background: var(--bew-fill-1);
+  border: 0;
+  border-radius: 6px;
+}
+
+.bcd-thread__picture:focus-visible {
+  outline: 2px solid var(--bew-theme-color, #00a1d6);
+  outline-offset: 2px;
+}
+
+.bcd-thread__picture img {
+  transition: transform 0.24s ease;
+}
+
+.bcd-thread__picture:hover img {
+  transform: scale(1.03);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bcd-thread__picture img {
+    transition: none;
+  }
+
+  .bcd-thread__picture:hover img {
+    transform: none;
+  }
+}

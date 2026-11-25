@@ -64,6 +64,8 @@ export interface CommentDrawnMessages {
   composerLoginHint: string
   composerLogin: string
   composerPosted: string
+  /** 图片预览按钮的无障碍名称前缀 */
+  picturesPreview: string
   // 时间
   time: CommentTimeLabels
 }
@@ -103,6 +105,7 @@ const CMN_CN: CommentDrawnMessages = {
   composerLoginHint: '登录后可以发评论',
   composerLogin: '去登录',
   composerPosted: '评论已发布',
+  picturesPreview: '预览图片',
   time: {
     justNow: '刚刚',
     minutesAgo: '{n} 分钟前',
@@ -146,6 +149,7 @@ const CMN_TW: CommentDrawnMessages = {
   composerLoginHint: '登入後可以發留言',
   composerLogin: '去登入',
   composerPosted: '留言已發佈',
+  picturesPreview: '預覽圖片',
   time: {
     justNow: '剛剛',
     minutesAgo: '{n} 分鐘前',
@@ -186,6 +190,7 @@ const JYUT: CommentDrawnMessages = {
   composerLoginHint: '登入咗就發得留言',
   composerLogin: '去登入',
   composerPosted: '留言發佈咗',
+  picturesPreview: '睇圖',
   time: {
     justNow: '啱啱',
     minutesAgo: '{n} 分鐘前',
@@ -229,6 +234,7 @@ const EN: CommentDrawnMessages = {
   composerLoginHint: 'Sign in to comment',
   composerLogin: 'Sign in',
   composerPosted: 'Comment posted',
+  picturesPreview: 'Preview image',
   time: {
     justNow: 'just now',
     minutesAgo: '{n} min ago',

@@ -217,10 +217,12 @@ function ensureUpCardStyle(): void {
     // 第 129 轮：**不叠 padding**。外层 `.up-panel-container` 已经有 padding（见 videoPage.scss），
     // 这里再写 12/14 就变成双层内边距 → 卡片被撑到 128px 高、内容上下留白不均
     // （用户反馈「创作者卡片区域仍然有问题」）。
-    // 第 151 轮：容器不再提供 padding / 底色，卡片自己承担内边距与圆角（只有一层表面）
-    '#bewly-up-card{display:flex;gap:12px;align-items:center;padding:10px 12px !important;border-radius:12px;',
-    'background:var(--bew-elevated,#fff);box-shadow:var(--bew-shadow-1);}',
-    '#bewly-up-card .bvp-up__avatar{display:grid;flex:0 0 auto;place-items:center;width:48px;height:48px;',
+    // 第 156 轮：**完全扁平**。用户反馈「不要再套一层卡片」：
+    // 评论列本身已经是一张带描边/圆角的面板，作者卡再画 elevated + 圆角 + 阴影
+    // 就变成「卡片里再套一张卡片」。现在只保留一行 flex 布局，间距交给外层 margin/padding。
+    '#bewly-up-card{display:flex;gap:12px;align-items:center;padding:4px 0 !important;',
+    'background:transparent;border:0;border-radius:0;box-shadow:none;}',
+    '#bewly-up-card .bvp-up__avatar{display:grid;flex:0 0 auto;place-items:center;width:44px;height:44px;',
     'overflow:hidden;font-size:16px;font-weight:600;color:#fff;background:var(--bew-theme-color,#00aeec);border-radius:50%;}',
     '#bewly-up-card .bvp-up__avatar img{display:block;width:100%;height:100%;object-fit:cover;border-radius:50%;}',
     // info 是唯一的弹性项：给 min-width:0 才能让子级 ellipsis 生效

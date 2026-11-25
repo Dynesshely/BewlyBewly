@@ -746,13 +746,20 @@
       box-shadow: var(--bew-shadow-1) !important;
     }
 
-    /* 作者卡固定在评论列顶部：高度 72px，超出裁切（不参与滚动） */
+    /* 作者卡固定在评论列顶部（第 156 轮：扁平化，不再裁到固定 72px，也不再套卡片） */
     .bewly-comment-column > .up-panel-container {
       flex: 0 0 auto !important;
+      box-sizing: border-box;
       width: 100% !important;
-      max-height: 72px !important;
+      max-height: none !important;
       margin: 0 !important;
+      padding: 10px 12px 10px !important;
       overflow: hidden !important;
+      /* 第 156 轮：把原生容器残留的圆角 / 阴影也清掉，否则看着还是「卡片套卡片」 */
+      border: 0 !important;
+      border-bottom: 1px solid var(--bew-border-color) !important;
+      border-radius: 0 !important;
+      box-shadow: none !important;
     }
 
     /* 评论列表（B 站 Web Components）吃掉剩余高度，自己内部滚动 */

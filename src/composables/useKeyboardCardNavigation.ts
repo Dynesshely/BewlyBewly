@@ -743,6 +743,9 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
     // 交给浮层自己的滚动容器，键盘卡片导航既不 preventDefault 也不切换卡片。
     if (hasOpenModal() || isEventInsideOverlay(event))
       return
+    // 第 157 轮：继续观看轨道是独立的横向滚动区，滚轮应交给它自己，不要被卡片导航吞掉
+    if (event.target instanceof Element && event.target.closest('.cw__viewport, .cw__rail, .cw'))
+      return
     // 聚焦浏览模式自己处理滚轮
     if (isFocusBrowseMode())
       return

@@ -949,8 +949,22 @@ export function useFocusBrowse() {
     }
   }
 
+  /**
+   * 第 157 轮：聚焦视图在 window **捕获阶段**吞掉滚轮，导致鼠标悬停在
+   * 「继续观看」轨道上时，滚轮仍然只翻 3D Flip 卡片、轨道本身一点不动。
+   *
+   * 这里先判断事件目标是否落在自己的横向滚动区域里：是就让行（不 preventDefault、
+   * 不 stopPropagation），交给该区域的 wheel 处理；否则才当作翻卡。
+   */
+  function isOwnScrollRegion(target: EventTarget | null): boolean {
+    return target instanceof Element
+      && Boolean(target.closest('.cw__viewport, .cw__rail, .cw'))
+  }
+
   function onWheel(event: WheelEvent) {
     if (!isFocusBrowseActive() || hasOpenOverlay())
+      return
+    if (isOwnScrollRegion(event.target))
       return
     event.preventDefault()
     event.stopPropagation()

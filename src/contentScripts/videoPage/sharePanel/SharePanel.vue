@@ -112,18 +112,6 @@ const targets = computed(() => [
     icon: 'i-mingcute:weibo-line',
     href: `https://service.weibo.com/share/share.php?url=${encodeURIComponent(props.url)}&title=${encodeURIComponent(props.title)}`,
   },
-  {
-    key: 'qzone',
-    label: t.value.qzone,
-    icon: 'i-mingcute:qzone-line',
-    href: `https://sns.qzone.qq.com/cgi-bin/qzshare/cgi_qzshare_onekey?url=${encodeURIComponent(props.url)}&title=${encodeURIComponent(props.title)}`,
-  },
-  {
-    key: 'tieba',
-    label: t.value.tieba,
-    icon: 'i-mingcute:tieba-line',
-    href: `https://tieba.baidu.com/f/commit/share/openShareApi?url=${encodeURIComponent(props.url)}&title=${encodeURIComponent(props.title)}`,
-  },
 ])
 
 function onDocumentPointerDown(event: PointerEvent): void {
@@ -391,7 +379,7 @@ onBeforeUnmount(() => {
 
 .bvp-share__grid {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 6px;
 }
 

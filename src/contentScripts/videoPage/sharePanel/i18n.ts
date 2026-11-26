@@ -18,8 +18,6 @@ export interface SharePanelMessages {
   wechatHint: string
   qq: string
   weibo: string
-  qzone: string
-  tieba: string
   close: string
 }
 
@@ -35,8 +33,6 @@ const CMN_CN: SharePanelMessages = {
   wechatHint: '微信不支持网页直接分享：已复制链接，粘贴给好友即可',
   qq: 'QQ',
   weibo: '微博',
-  qzone: 'QQ 空间',
-  tieba: '贴吧',
   close: '关闭',
 }
 
@@ -52,8 +48,6 @@ const CMN_TW: SharePanelMessages = {
   wechatHint: '微信不支援網頁直接分享：已複製連結，貼給好友即可',
   qq: 'QQ',
   weibo: '微博',
-  qzone: 'QQ 空間',
-  tieba: '貼吧',
   close: '關閉',
 }
 
@@ -69,8 +63,6 @@ const JYUT: SharePanelMessages = {
   wechatHint: '微信唔支援網頁直接分享：已經複製咗連結，貼俾朋友就得',
   qq: 'QQ',
   weibo: '微博',
-  qzone: 'QQ 空間',
-  tieba: '貼吧',
   close: '閂',
 }
 
@@ -86,8 +78,6 @@ const EN: SharePanelMessages = {
   wechatHint: 'WeChat has no web share: the link is copied, paste it to your friends',
   qq: 'QQ',
   weibo: 'Weibo',
-  qzone: 'Qzone',
-  tieba: 'Tieba',
   close: 'Close',
 }
 

@@ -86,3 +86,62 @@ export const RELATION_ACT_FOLLOW = 1
 export const RELATION_ACT_UNFOLLOW = 2
 /** 关注来源（`re_src`，11 = 个人空间页，与原生一致） */
 export const RELATION_RE_SRC = 11
+/* #region 主标签（第 161 轮：把「动态 / 合集和系列 / 收藏夹」加回自绘主页） */
+//
+// 原生空间页的这几个入口原本是 SPA 子路由（/2/dynamic、/2/lists、/2/favlist）。
+// 自绘页不整页跳转，改用 **同一个 pathname + ?tab=** 的查询参数：
+//   /1961641805             → 主页（投稿网格）
+//   /1961641805?tab=dynamic → 动态
+//   /1961641805?tab=lists   → 合集和系列
+//   /1961641805?tab=fav     → 收藏夹（仅自己主页）
+// 用查询参数而不是子路由，是因为 mount.ts 的接管闸门（isSpaceHomePath）只看 pathname：
+// 换成子路由会被判定成「离开主页」而拆掉整个覆盖层。查询参数则完全不动接管逻辑，
+// 刷新后也能按 URL 恢复。
+export type SpaceMainTabId = 'home' | 'dynamic' | 'lists' | 'fav'
+
+/** 主标签顺序（与原生顶栏一致：主页 / 动态 / 合集和系列 / 收藏夹） */
+export const SPACE_MAIN_TABS: SpaceMainTabId[] = ['home', 'dynamic', 'lists', 'fav']
+
+/** 默认主标签 */
+export const DEFAULT_SPACE_MAIN_TAB: SpaceMainTabId = 'home'
+
+/** 地址栏里的查询参数名 */
+export const SPACE_TAB_QUERY_KEY = 'tab'
+
+/** 动态列表（空间页版本）：真机 2026-11-26 实测 code 0、12 条/页、offset 游标翻页无重叠 */
+export const SPACE_DYNAMIC_FEED_PATH = '/x/polymer/web-dynamic/v1/feed/space'
+
+/** 合集和系列列表：真机 code 0，data.items_lists.{page,seasons_list,series_list} */
+export const SPACE_SEASONS_SERIES_PATH = '/x/polymer/web-space/seasons_series_list'
+
+/** 合集详情（只为汇总播放量；接口 seasons_archives_list） */
+export const SPACE_SEASON_ARCHIVES_PATH = '/x/polymer/web-space/seasons_archives_list'
+
+/** 系列详情（只为汇总播放量；旧版 series/archives） */
+export const SPACE_SERIES_ARCHIVES_PATH = '/x/series/archives'
+
+/** 我创建的收藏夹：真机 code 0；created/list 比 list-all 多给 cover / media_count / attr */
+export const SPACE_FAV_FOLDER_PATH = '/x/v3/fav/folder/created/list'
+
+/** 合集 / 系列列表每页条数 */
+export const SPACE_SERIES_PAGE_SIZE = 20
+
+/** 动态的两两请求最小间隔（真机 < 1s 连发会吃 -352） */
+export const SPACE_DYNAMIC_MIN_GAP = 900
+
+/**
+ * 播放量汇总的请求上限。
+ *
+ * 列表接口只给最近 6 条 archives，拿不到整个合集的播放量，必须逐个调详情接口再求和。
+ * 一个 UP 动辄几十个合集，全量请求会直接吃风控，所以只对「条目数不超过这个值」时
+ * 自动汇总；超出的批次显示「—」，不给一个编造的数字。
+ *
+ * 真机实测：合集 ≤ 100 条、系列 ≤ 100 条都能一次拿全（seasons_archives_list 的
+ * page_size 上限就是 100，超出会截断，此时求和是**偏小**的），所以阈值取 100，
+ * 且只在条目数确实 ≤ 100 时汇总，避免给出一个少算的数字。
+ */
+export const SPACE_SERIES_AGGREGATE_LIMIT = 100
+
+/** 汇总请求之间的间隔（比动态松一点：实测 300ms 稳定） */
+export const SPACE_SERIES_AGGREGATE_GAP = 300
+/* #endregion */

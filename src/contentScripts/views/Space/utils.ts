@@ -3,9 +3,17 @@
  *
  * 全部是无副作用的纯函数，方便真机断言与以后的单测。
  */
+import type { SpaceMainTabId } from './constants'
+import type { FavFolderApiItem, FavFolderCard, SeasonMeta, SeriesArchiveBrief, SeriesCard, SeriesMeta } from './drawnTypes'
 import type { ArcSearchItem, SpaceRelationStat, SpaceUpInfo } from './types'
 import type { Author, Video } from '~/components/VideoCard/types'
-import { NATIVE_SPACE_BASE_URL } from './constants'
+import { numFormatter } from '~/utils/dataFormatter'
+import {
+  DEFAULT_SPACE_MAIN_TAB,
+  NATIVE_SPACE_BASE_URL,
+  SPACE_MAIN_TABS,
+  SPACE_TAB_QUERY_KEY,
+} from './constants'
 
 /** 空间页各类子路由（`/2`、`/2/upload`、`/2/dynamic`…） */
 const SPACE_PATH_RE = /^\/(\d+)(?:\/([^/?#]+))?/
@@ -46,13 +54,24 @@ export function isSpaceHomePath(pathname: string = location.pathname): boolean {
   return parseSpaceTab(pathname) === ''
 }
 
-/** 接口里的图片地址统一补成绝对地址（真机有 `//` 与 `http://` 两种） */
+/**
+ * 接口里的图片地址统一补成绝对地址。
+ *
+ * 真机返回过三种写法：`//i0.hdslb.com/…`（协议相对）、`http://i1.hdslb.com/…`、
+ * `https://archive.biliimg.com/…`。空间页是 https，把 http 也升到 https ——
+ * 图床全都支持，避免任何混合内容拦截（动态页那边踩过同一个坑）。
+ */
 export function normalizeUrl(url?: string): string {
   if (!url)
     return ''
-  if (url.startsWith('//'))
-    return `https:${url}`
-  return url
+  const trimmed = url.trim()
+  if (!trimmed)
+    return ''
+  if (trimmed.startsWith('//'))
+    return `https:${trimmed}`
+  if (trimmed.startsWith('http://'))
+    return `https://${trimmed.slice('http://'.length)}`
+  return trimmed
 }
 
 /**
@@ -215,3 +234,121 @@ export function normalizeRelationStat(raw: unknown): SpaceRelationStat | null {
     return null
   return { follower, following }
 }
+/* #region 主标签（第 161 轮） */
+
+/**
+ * 从 URL 解析主标签。
+ *
+ * 白名单校验：`?tab=` 是用户可编辑的地址栏输入，任何非预期值都退回「主页」，
+ * 保证不会因为一个乱写的参数把页面渲染成空白。
+ */
+export function parseSpaceMainTab(search: string = location.search): SpaceMainTabId {
+  const value = new URLSearchParams(search).get(SPACE_TAB_QUERY_KEY)
+  if (value && (SPACE_MAIN_TABS as string[]).includes(value))
+    return value as SpaceMainTabId
+  return DEFAULT_SPACE_MAIN_TAB
+}
+
+/**
+ * 主标签 → 地址栏查询串（不含问号）。
+ *
+ * 主页不加参数，保持 `/1961641805` 这个原生也认得的干净地址；
+ * 其它标签写 `?tab=dynamic` 这类。
+ */
+export function buildSpaceTabSearch(tab: SpaceMainTabId): string {
+  return tab === DEFAULT_SPACE_MAIN_TAB
+    ? ''
+    : `?${SPACE_TAB_QUERY_KEY}=${encodeURIComponent(tab)}`
+}
+
+/* #endregion */
+
+/* #region 合集 / 系列 / 收藏夹 → 卡片模型（第 161 轮） */
+
+/** 合集子页地址：space.bilibili.com/<mid>/lists/<id>?type=season */
+export function seasonPageUrl(mid: number, seasonId: number): string {
+  return `${NATIVE_SPACE_BASE_URL}/${mid}/lists/${seasonId}?type=season`
+}
+
+/** 系列子页地址：space.bilibili.com/<mid>/lists/<id>?type=series */
+export function seriesPageUrl(mid: number, seriesId: number): string {
+  return `${NATIVE_SPACE_BASE_URL}/${mid}/lists/${seriesId}?type=series`
+}
+
+/** 收藏夹子页地址：space.bilibili.com/<mid>/favlist?fid=<id> */
+export function favFolderPageUrl(mid: number, fid: number): string {
+  return `${NATIVE_SPACE_BASE_URL}/${mid}/favlist?fid=${fid}`
+}
+
+/**
+ * 取列表里最近的一条封面（列表接口不直接给每个合集的封面时兜底）。
+ *
+ * 真机里 `meta.cover` 是有的（合集是 archive.biliimg.com、系列是 i1.hdslb.com 的 http 地址），
+ * 但空合集 / 无封面时它可能是空串，此时退到第一条 archive 的封面。
+ */
+function coverFromArchives(archives: SeriesArchiveBrief[] | undefined): string {
+  return normalizeUrl(archives?.[0]?.pic)
+}
+
+/** 合集条目 → 渲染模型 */
+export function toSeasonCard(item: { meta?: SeasonMeta, archives?: SeriesArchiveBrief[] }, mid: number, play?: number | null): SeriesCard | null {
+  const meta = item.meta
+  const id = Number(meta?.season_id)
+  if (!meta || !Number.isFinite(id) || id <= 0)
+    return null
+  return {
+    id,
+    kind: 'season',
+    title: (meta.title || meta.name || '').replace(/^合集·/, ''),
+    cover: normalizeUrl(meta.cover) || coverFromArchives(item.archives),
+    count: Number(meta.total) || 0,
+    playText: formatPlayCount(play),
+    href: seasonPageUrl(mid, id),
+  }
+}
+
+/** 系列条目 → 渲染模型 */
+export function toSeriesCard(item: { meta?: SeriesMeta, archives?: SeriesArchiveBrief[] }, mid: number, play?: number | null): SeriesCard | null {
+  const meta = item.meta
+  const id = Number(meta?.series_id)
+  if (!meta || !Number.isFinite(id) || id <= 0)
+    return null
+  return {
+    id,
+    kind: 'series',
+    title: (meta.title || meta.name || '').replace(/^系列·/, ''),
+    cover: normalizeUrl(meta.cover) || coverFromArchives(item.archives),
+    count: Number(meta.total) || 0,
+    playText: formatPlayCount(play),
+    href: seriesPageUrl(mid, id),
+  }
+}
+
+/**
+ * 播放量文案。
+ *
+ * `null / undefined` 表示「没拿到」（汇总失败或超过上限没去汇总），显示「—」；
+ * 拿到 0 就老实显示 0，不把 0 当成「没有数据」。
+ */
+export function formatPlayCount(play?: number | null): string {
+  if (play === undefined || play === null || !Number.isFinite(play))
+    return '—'
+  return numFormatter(play).trim()
+}
+
+/** 收藏夹条目 → 渲染模型（attr bit0 = 私密） */
+export function toFavFolderCard(item: FavFolderApiItem, mid: number): FavFolderCard | null {
+  const id = Number(item.id)
+  if (!Number.isFinite(id) || id <= 0)
+    return null
+  return {
+    id,
+    title: item.title || String(id),
+    cover: normalizeUrl(item.cover),
+    count: Number(item.media_count) || 0,
+    isPrivate: (Number(item.attr) & 1) === 1,
+    href: favFolderPageUrl(mid, id),
+  }
+}
+
+/* #endregion */

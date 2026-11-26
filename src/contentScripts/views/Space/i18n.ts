@@ -49,6 +49,44 @@ export interface SpaceMessages {
   vip: string
   /** 列表到底了 */
   end: string
+  /* #region 第 161 轮：主标签与三个新标签页 */
+  /** 主标签行无障碍名称 */
+  mainTabsAria: string
+  mainTabHome: string
+  mainTabDynamic: string
+  mainTabLists: string
+  mainTabFav: string
+  /** 动态空态 */
+  dynamicEmptyTitle: string
+  dynamicEmptyDescription: string
+  /** 合集空态 */
+  listsEmptyTitle: string
+  listsEmptyDescription: string
+  /** 收藏夹空态 */
+  favEmptyTitle: string
+  favEmptyDescription: string
+  /** 合集 / 系列分段标题，`{count}` 为条数 */
+  sectionSeasons: string
+  sectionSeries: string
+  /** 收藏夹卡片上的「私密」标记 */
+  favPrivate: string
+  /** 卡片元信息：`{count}` 视频数 / 收藏数 */
+  seriesVideoCount: string
+  favItemCount: string
+  /** 播放量前缀，`{count}` 为已格式化数字 */
+  playCount: string
+  /** 卡片跳转的无障碍名称，`{title}` 为卡片标题 */
+  openSeries: string
+  openFavFolder: string
+  /** 动态卡片上的三项计数（与动态页操作栏同名） */
+  forward: string
+  comment: string
+  like: string
+  /** 动态卡片「查看详情」 */
+  openDetail: string
+  /** 动态图片按钮的无障碍名称，`{index}` 为序号 */
+  viewImage: string
+  /* #endregion */
 }
 
 const CMN_CN: SpaceMessages = {
@@ -77,6 +115,30 @@ const CMN_CN: SpaceMessages = {
   level: 'LV{level}',
   vip: '大会员',
   end: '没有更多了',
+  mainTabsAria: '个人主页功能',
+  mainTabHome: '主页',
+  mainTabDynamic: '动态',
+  mainTabLists: '合集和系列',
+  mainTabFav: '收藏夹',
+  dynamicEmptyTitle: '还没有动态',
+  dynamicEmptyDescription: '这个 UP 主暂时没有发布过动态，稍后再来看看吧。',
+  listsEmptyTitle: '还没有合集或系列',
+  listsEmptyDescription: '这个 UP 主还没有创建合集和系列，可以直接看主页的投稿。',
+  favEmptyTitle: '还没有收藏夹',
+  favEmptyDescription: '收藏夹是私密数据，只会显示在自己主页上；这里没有内容就说明还没建过。',
+  sectionSeasons: '合集（{count}）',
+  sectionSeries: '系列（{count}）',
+  favPrivate: '私密',
+  seriesVideoCount: '{count} 个视频',
+  favItemCount: '{count} 个条目',
+  playCount: '{count} 播放',
+  openSeries: '打开合集 {title}',
+  openFavFolder: '打开收藏夹 {title}',
+  forward: '转发',
+  comment: '评论',
+  like: '点赞',
+  openDetail: '查看详情',
+  viewImage: '查看图片 {index}',
 }
 
 const CMN_TW: SpaceMessages = {
@@ -105,6 +167,30 @@ const CMN_TW: SpaceMessages = {
   level: 'LV{level}',
   vip: '大會員',
   end: '沒有更多了',
+  mainTabsAria: '個人主頁功能',
+  mainTabHome: '主頁',
+  mainTabDynamic: '動態',
+  mainTabLists: '合集和系列',
+  mainTabFav: '收藏夾',
+  dynamicEmptyTitle: '還沒有動態',
+  dynamicEmptyDescription: '這個 UP 主暫時沒有發佈過動態，稍後再來看看吧。',
+  listsEmptyTitle: '還沒有合集或系列',
+  listsEmptyDescription: '這個 UP 主還沒有建立合集和系列，可以直接看主頁的投稿。',
+  favEmptyTitle: '還沒有收藏夾',
+  favEmptyDescription: '收藏夾是私密資料，只會顯示在自己主頁上；這裡沒有內容就說明還沒建立過。',
+  sectionSeasons: '合集（{count}）',
+  sectionSeries: '系列（{count}）',
+  favPrivate: '私密',
+  seriesVideoCount: '{count} 個影片',
+  favItemCount: '{count} 個項目',
+  playCount: '{count} 播放',
+  openSeries: '開啟合集 {title}',
+  openFavFolder: '開啟收藏夾 {title}',
+  forward: '轉發',
+  comment: '評論',
+  like: '點讚',
+  openDetail: '查看詳情',
+  viewImage: '查看圖片 {index}',
 }
 
 const JYUT: SpaceMessages = {
@@ -150,6 +236,30 @@ const EN: SpaceMessages = {
   level: 'LV{level}',
   vip: 'Premium',
   end: 'No more videos',
+  mainTabsAria: 'Profile sections',
+  mainTabHome: 'Home',
+  mainTabDynamic: 'Dynamics',
+  mainTabLists: 'Collections',
+  mainTabFav: 'Favorites',
+  dynamicEmptyTitle: 'No dynamics yet',
+  dynamicEmptyDescription: 'This creator has not posted any dynamics yet. Check back later.',
+  listsEmptyTitle: 'No collections yet',
+  listsEmptyDescription: 'This creator has no collections or series yet. Browse the uploads on the home tab instead.',
+  favEmptyTitle: 'No favorites yet',
+  favEmptyDescription: 'Favorites are private data and only show on your own profile. An empty list means none were created.',
+  sectionSeasons: 'Collections ({count})',
+  sectionSeries: 'Series ({count})',
+  favPrivate: 'Private',
+  seriesVideoCount: '{count} videos',
+  favItemCount: '{count} items',
+  playCount: '{count} plays',
+  openSeries: 'Open collection {title}',
+  openFavFolder: 'Open favorites folder {title}',
+  forward: 'Forward',
+  comment: 'Comments',
+  like: 'Likes',
+  openDetail: 'View details',
+  viewImage: 'View image {index}',
 }
 
 const MESSAGES: Record<ModuleLocale, SpaceMessages> = {

@@ -1,4 +1,6 @@
+import type { DynamicFeedData, DynamicFeedPage } from '../Dynamic/types'
 import type { SpaceSortId } from './constants'
+import type { FavFolderApiItem, FavFolderListData, SeasonsSeriesData, SeriesArchiveBrief, SeriesArchivesData } from './drawnTypes'
 /**
  * 空间页（自绘）的数据获取。
  *
@@ -36,7 +38,15 @@ import {
   RELATION_MODIFY_PATH,
   RELATION_RE_SRC,
   RELATION_STAT_PATH,
+  SPACE_DYNAMIC_FEED_PATH,
+  SPACE_DYNAMIC_MIN_GAP,
+  SPACE_FAV_FOLDER_PATH,
   SPACE_PAGE_SIZE,
+  SPACE_SEASON_ARCHIVES_PATH,
+  SPACE_SEASONS_SERIES_PATH,
+  SPACE_SERIES_AGGREGATE_GAP,
+  SPACE_SERIES_ARCHIVES_PATH,
+  SPACE_SERIES_PAGE_SIZE,
 } from './constants'
 import { normalizeRelationStat } from './utils'
 
@@ -169,3 +179,125 @@ export async function modifySpaceRelation(mid: number, followed: boolean): Promi
     }
   }
 }
+/* #region 第 161 轮：动态 / 合集和系列 / 收藏夹 */
+
+/** 动态列表的请求间隔闸门（与 arc/search 分开计时：两者风控窗口互不影响） */
+let lastDynamicAt = 0
+
+async function waitForDynamicSlot(): Promise<void> {
+  const elapsed = Date.now() - lastDynamicAt
+  if (elapsed < SPACE_DYNAMIC_MIN_GAP)
+    await sleep(SPACE_DYNAMIC_MIN_GAP - elapsed)
+  lastDynamicAt = Date.now()
+}
+
+/**
+ * 取一页空间页动态。
+ *
+ * 真机（2026-11-26）：`GET /x/polymer/web-dynamic/v1/feed/space?host_mid&offset&features=itemOpusStyle`
+ * → code 0，`items` 12 条/页，`data.has_more` 决定继续，`data.offset` 是下一页游标；
+ * 连翻 3 页（12 / 12 / 3）逐条比对 **零重叠**，与动态页 feed/all 的游标语义一致。
+ * `total` 字段真机恒为字符串 "0"，不能用来判断条数。
+ *
+ * 签名：带 `wts` + 假 `w_rid` 与完全不带签名都返回 code 0（两条都实测），
+ * 与 feed/all 一样走 wbiGet 的默认签名，保持仓库既有基建。
+ */
+export async function fetchSpaceDynamics(
+  mid: number,
+  offset?: string,
+): Promise<DynamicFeedPage> {
+  await waitForDynamicSlot()
+  const data = await wbiGet<DynamicFeedData>(SPACE_DYNAMIC_FEED_PATH, {
+    host_mid: mid,
+    offset: offset || undefined,
+    features: 'itemOpusStyle',
+    platform: 'web',
+    timezone_offset: -new Date().getTimezoneOffset(),
+  })
+  const items = Array.isArray(data?.items)
+    ? data.items
+    : []
+  return {
+    items,
+    offset: data?.offset,
+    hasMore: Boolean(data?.has_more),
+  }
+}
+
+/** 取合集 / 系列列表（一次拿两段） */
+export async function fetchSpaceSeasonsSeries(mid: number): Promise<SeasonsSeriesData> {
+  return wbiGet<SeasonsSeriesData>(SPACE_SEASONS_SERIES_PATH, {
+    mid,
+    page_num: 1,
+    page_size: SPACE_SERIES_PAGE_SIZE,
+  })
+}
+
+/**
+ * 汇总一个合集 / 系列的播放量。
+ *
+ * 列表接口的 `archives` 只给最近 6 条，`meta` 里没有播放量字段，
+ * 要显示「合集总播放」只能调详情接口再 `stat.view` 求和：
+ *   - 合集：`GET /x/polymer/web-space/seasons_archives_list?mid&season_id&page_num=1&page_size=100`
+ *   - 系列：`GET /x/series/archives?mid&series_id&only_normal=true&sort=desc&pn=1&ps=100`
+ * 两者真机都返回完整 archives（合集 10/10 条、系列 13/13 条，page.total 对得上）。
+ *
+ * 失败一律返回 null（调用方显示「—」），因为这只是卡片上的一项次要信息，
+ * 不该让整张卡进错误态。
+ */
+export async function fetchSeriesPlayCount(
+  mid: number,
+  kind: 'season' | 'series',
+  id: number,
+): Promise<number | null> {
+  try {
+    await sleep(SPACE_SERIES_AGGREGATE_GAP)
+    const data = kind === 'season'
+      ? await wbiGet<SeriesArchivesData>(SPACE_SEASON_ARCHIVES_PATH, {
+          mid,
+          season_id: id,
+          page_num: 1,
+          page_size: 100,
+        })
+      : await wbiGet<SeriesArchivesData>(SPACE_SERIES_ARCHIVES_PATH, {
+          mid,
+          series_id: id,
+          only_normal: 'true',
+          sort: 'desc',
+          pn: 1,
+          ps: 100,
+        })
+    const archives: SeriesArchiveBrief[] = Array.isArray(data?.archives)
+      ? data.archives
+      : []
+    if (!archives.length)
+      return null
+    return archives.reduce((sum, item) => sum + (Number(item.stat?.view) || 0), 0)
+  }
+  catch (error) {
+    console.warn('[bewly] space drawn: series play count failed, show dash', error)
+    return null
+  }
+}
+
+/**
+ * 取「我创建的收藏夹」。
+ *
+ * 真机（2026-11-26）：`GET /x/v3/fav/folder/created/list?up_mid&pn&ps`
+ *   - **必须带 pn / ps**：只给 up_mid 时是 -400「请求错误」（`list-all` 反而接受）；
+ *   - 相比 `created/list-all` 多给 `cover`（封面）与 `attr`（bit0 私密 / bit1 默认夹），
+ *     正好是卡片要显示的字段，所以这里用 created/list。
+ *   - 他人主页请求同样 code 0，只是列表为空（公开收藏夹不在这里下发）。
+ */
+export async function fetchSpaceFavFolders(mid: number): Promise<FavFolderApiItem[]> {
+  const data = await wbiGet<FavFolderListData>(SPACE_FAV_FOLDER_PATH, {
+    up_mid: mid,
+    pn: 1,
+    ps: SPACE_SERIES_PAGE_SIZE,
+    web_location: '333.1387',
+  })
+  return Array.isArray(data?.list)
+    ? data.list
+    : []
+}
+/* #endregion */

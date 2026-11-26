@@ -30,24 +30,7 @@ import type { FavFolderApiItem, FavFolderListData, SeasonsSeriesData, SeriesArch
 import type { ArcSearchData, SpaceRelationStat, SpaceRelationStatResult, SpaceUpInfo, SpaceVideoPage } from './types'
 import { getCSRF } from '~/utils/cookie'
 import { wbiGet } from '~/utils/wbi'
-import {
-  ACC_INFO_PATH,
-  ARC_SEARCH_PATH,
-  RELATION_ACT_FOLLOW,
-  RELATION_ACT_UNFOLLOW,
-  RELATION_MODIFY_PATH,
-  RELATION_RE_SRC,
-  RELATION_STAT_PATH,
-  SPACE_DYNAMIC_FEED_PATH,
-  SPACE_DYNAMIC_MIN_GAP,
-  SPACE_FAV_FOLDER_PATH,
-  SPACE_PAGE_SIZE,
-  SPACE_SEASON_ARCHIVES_PATH,
-  SPACE_SEASONS_SERIES_PATH,
-  SPACE_SERIES_AGGREGATE_GAP,
-  SPACE_SERIES_ARCHIVES_PATH,
-  SPACE_SERIES_PAGE_SIZE,
-} from './constants'
+import { ACC_INFO_PATH, ARC_SEARCH_PATH, FAV_RESOURCE_PAGE_SIZE, FAV_RESOURCE_PATH, RELATION_ACT_FOLLOW, RELATION_ACT_UNFOLLOW, RELATION_MODIFY_PATH, RELATION_RE_SRC, RELATION_STAT_PATH, SPACE_DYNAMIC_FEED_PATH, SPACE_DYNAMIC_MIN_GAP, SPACE_FAV_FOLDER_PATH, SPACE_PAGE_SIZE, SPACE_SEASON_ARCHIVES_PATH, SPACE_SEASONS_SERIES_PATH, SPACE_SERIES_AGGREGATE_GAP, SPACE_SERIES_ARCHIVES_PATH, SPACE_SERIES_PAGE_SIZE } from './constants'
 import { normalizeRelationStat } from './utils'
 
 /** 两次 arc/search 之间的最小间隔（真机：低于 ~600ms 连发会 -352） */
@@ -301,3 +284,62 @@ export async function fetchSpaceFavFolders(mid: number): Promise<FavFolderApiIte
     : []
 }
 /* #endregion */
+
+/**
+ * 收藏夹内容（第 162 轮）：`GET /x/v3/fav/resource/list`。
+ *
+ * 真机（2026-11-26，media_id=1323676005）：
+ *   - `ps=20` 时 pn=1 回 19 条（B 站按页给的不总是满页），`has_more` 才是权威判据；
+ *   - `order` 支持 mtime / view / pubtime（最近收藏 / 最多播放 / 最近投稿）；
+ *   - `keyword` 服务端支持，但本页用它做本地过滤即可，避免每敲一个字发一次请求。
+ */
+export interface FavResourceItem {
+  id?: number
+  bvid?: string
+  title?: string
+  cover?: string
+  duration?: number
+  upper?: { mid?: number, name?: string, face?: string }
+  cnt_info?: { collect?: number, play?: number, danmaku?: number }
+  pubtime?: number
+  ctime?: number
+  fav_time?: number
+  attr?: number
+  type?: number
+}
+
+export interface FavResourcePage {
+  items: FavResourceItem[]
+  hasMore: boolean
+  total: number
+  info?: { id?: number, title?: string, cover?: string, media_count?: number, attr?: number, upper?: { mid?: number, name?: string } }
+}
+
+export async function fetchFavResources(
+  mediaId: number,
+  pn: number,
+  order: string,
+): Promise<FavResourcePage> {
+  const data = await wbiGet<{
+    info?: FavResourcePage['info']
+    medias?: FavResourceItem[]
+    has_more?: boolean
+  }>(FAV_RESOURCE_PATH, {
+    media_id: mediaId,
+    pn,
+    ps: FAV_RESOURCE_PAGE_SIZE,
+    platform: 'web',
+    order,
+    type: 0,
+    web_location: '333.1387',
+  })
+  const items = Array.isArray(data?.medias)
+    ? data.medias
+    : []
+  return {
+    items,
+    hasMore: Boolean(data?.has_more),
+    total: Number(data?.info?.media_count) || items.length,
+    info: data?.info,
+  }
+}

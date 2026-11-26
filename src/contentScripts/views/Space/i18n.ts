@@ -87,6 +87,22 @@ export interface SpaceMessages {
   /** 动态图片按钮的无障碍名称，`{index}` 为序号 */
   viewImage: string
   /* #endregion */
+  /* #region 收藏夹子页（第 162 轮） */
+  favMineTitle: string
+  favOrderRecent: string
+  favOrderPlay: string
+  favOrderPub: string
+  favOrderAria: string
+  favSearchPlaceholder: string
+  favLoading: string
+  favLoadingMore: string
+  favLoadMore: string
+  favNoMore: string
+  favNoMatch: string
+  favErrorTitle: string
+  favRetry: string
+  favOpenNative: string
+  /* #endregion */
 }
 
 const CMN_CN: SpaceMessages = {
@@ -139,6 +155,20 @@ const CMN_CN: SpaceMessages = {
   like: '点赞',
   openDetail: '查看详情',
   viewImage: '查看图片 {index}',
+  favMineTitle: '我创建的收藏夹',
+  favOrderRecent: '最近收藏',
+  favOrderPlay: '最多播放',
+  favOrderPub: '最近投稿',
+  favOrderAria: '收藏夹排序',
+  favSearchPlaceholder: '搜索收藏内容',
+  favLoading: '加载中…',
+  favLoadingMore: '加载中…',
+  favLoadMore: '加载更多',
+  favNoMore: '没有更多了',
+  favNoMatch: '没有匹配的内容',
+  favErrorTitle: '收藏夹加载失败',
+  favRetry: '重试',
+  favOpenNative: '在原生页面打开',
 }
 
 const CMN_TW: SpaceMessages = {
@@ -191,6 +221,20 @@ const CMN_TW: SpaceMessages = {
   like: '點讚',
   openDetail: '查看詳情',
   viewImage: '查看圖片 {index}',
+  favMineTitle: '我建立的收藏夾',
+  favOrderRecent: '最近收藏',
+  favOrderPlay: '最多播放',
+  favOrderPub: '最近投稿',
+  favOrderAria: '收藏夾排序',
+  favSearchPlaceholder: '搜尋收藏內容',
+  favLoading: '載入中…',
+  favLoadingMore: '載入中…',
+  favLoadMore: '載入更多',
+  favNoMore: '沒有更多了',
+  favNoMatch: '沒有符合的內容',
+  favErrorTitle: '收藏夾載入失敗',
+  favRetry: '重試',
+  favOpenNative: '在原版頁面開啟',
 }
 
 const JYUT: SpaceMessages = {
@@ -208,6 +252,20 @@ const JYUT: SpaceMessages = {
   followFailed: '搞唔到',
   fans: '粉絲',
   following: '關注',
+  favMineTitle: '我開嘅收藏夾',
+  favOrderRecent: '最近收藏',
+  favOrderPlay: '最多播放',
+  favOrderPub: '最近投稿',
+  favOrderAria: '收藏夾排序',
+  favSearchPlaceholder: '搵收藏內容',
+  favLoading: '載入緊…',
+  favLoadingMore: '載入緊…',
+  favLoadMore: '載入多啲',
+  favNoMore: '冇喇',
+  favNoMatch: '搵唔到啱嘅內容',
+  favErrorTitle: '收藏夾載入失敗',
+  favRetry: '再試',
+  favOpenNative: '去原版頁面開',
 }
 
 const EN: SpaceMessages = {
@@ -260,6 +318,20 @@ const EN: SpaceMessages = {
   like: 'Likes',
   openDetail: 'View details',
   viewImage: 'View image {index}',
+  favMineTitle: 'My favorite folders',
+  favOrderRecent: 'Recently added',
+  favOrderPlay: 'Most played',
+  favOrderPub: 'Recently published',
+  favOrderAria: 'Sort favorites',
+  favSearchPlaceholder: 'Search favorites',
+  favLoading: 'Loading…',
+  favLoadingMore: 'Loading…',
+  favLoadMore: 'Load more',
+  favNoMore: 'No more items',
+  favNoMatch: 'No matching items',
+  favErrorTitle: 'Failed to load favorites',
+  favRetry: 'Retry',
+  favOpenNative: 'Open in native page',
 }
 
 const MESSAGES: Record<ModuleLocale, SpaceMessages> = {

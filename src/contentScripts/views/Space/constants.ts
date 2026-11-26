@@ -97,7 +97,8 @@ export const RELATION_RE_SRC = 11
 // 用查询参数而不是子路由，是因为 mount.ts 的接管闸门（isSpaceHomePath）只看 pathname：
 // 换成子路由会被判定成「离开主页」而拆掉整个覆盖层。查询参数则完全不动接管逻辑，
 // 刷新后也能按 URL 恢复。
-export type SpaceMainTabId = 'home' | 'dynamic' | 'lists' | 'fav'
+/** 'favlist' 是子路由 /favlist?fid= 的自绘页（与主页 ?tab=fav 的收藏夹卡片列表区分） */
+export type SpaceMainTabId = 'home' | 'dynamic' | 'lists' | 'fav' | 'favlist'
 
 /** 主标签顺序（与原生顶栏一致：主页 / 动态 / 合集和系列 / 收藏夹） */
 export const SPACE_MAIN_TABS: SpaceMainTabId[] = ['home', 'dynamic', 'lists', 'fav']
@@ -144,4 +145,15 @@ export const SPACE_SERIES_AGGREGATE_LIMIT = 100
 
 /** 汇总请求之间的间隔（比动态松一点：实测 300ms 稳定） */
 export const SPACE_SERIES_AGGREGATE_GAP = 300
+/* #endregion */
+
+/* #region 收藏夹子页（第 162 轮） */
+/** 收藏夹列表页：`/x/v3/fav/resource/list?media_id&pn&ps&platform=web&order&type=0` */
+export const FAV_RESOURCE_PATH = '/x/v3/fav/resource/list'
+/** 每页条数（与原生收藏夹一致） */
+export const FAV_RESOURCE_PAGE_SIZE = 20
+/** 排序：最近收藏 / 最多播放 / 最近投稿（= 接口的 order 参数，真机三个都可用） */
+export type FavOrderId = 'mtime' | 'view' | 'pubtime'
+export const FAV_ORDERS: FavOrderId[] = ['mtime', 'view', 'pubtime']
+export const DEFAULT_FAV_ORDER: FavOrderId = 'mtime'
 /* #endregion */

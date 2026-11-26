@@ -53,7 +53,7 @@ import {
 import { fetchSpaceRelationStat, fetchSpaceUpInfo, fetchSpaceVideos } from './fetcher'
 import SpacePage from './SpacePage.vue'
 import spaceCss from './styles/space-drawn.scss?inline'
-import { isSpaceHomePath, parseSpaceMid } from './utils'
+import { isSpaceOwnedPath, parseSpaceMid, spaceRouteKey } from './utils'
 
 interface SpaceMount {
   app: App
@@ -62,6 +62,8 @@ interface SpaceMount {
   styleEl: HTMLStyleElement
   observer: MutationObserver
   mid: number
+  /** 挂载时的路由指纹（slug|fid），子路由切换时据此重建 */
+  routeKey: string
 }
 
 let current: SpaceMount | null = null
@@ -197,7 +199,7 @@ async function doSetup(): Promise<boolean> {
     return false
 
   const mid = parseSpaceMid()
-  if (!mid || !isSpaceHomePath())
+  if (!mid || !isSpaceOwnedPath())
     return false
 
   if (!document.body) {
@@ -227,7 +229,7 @@ async function doSetup(): Promise<boolean> {
 
   // 预取期间用户可能已经导航走（SPA pushState）。此时 mid / 路由不再匹配就放弃接管，
   // 否则会把上一个 UP 的数据盖到新页面上。
-  if (parseSpaceMid() !== mid || !isSpaceHomePath())
+  if (parseSpaceMid() !== mid || !isSpaceOwnedPath())
     return false
 
   // 到这里才开始动原生 DOM
@@ -258,12 +260,17 @@ async function doSetup(): Promise<boolean> {
   host.appendChild(shell)
   document.body.appendChild(host)
 
+  // 收藏夹子页：/favlist?fid=xxx —— 把地址栏的 fid 传给页面，没有就用第一个收藏夹
+  const favIdParam = Number(new URLSearchParams(location.search).get('fid'))
   const app = createApp(SpacePage, {
     mid: data.mid,
     upInfo: data.upInfo,
     initialVideos: data.videos,
     initialTotal: data.total,
     relationStat: data.relationStat,
+    initialFavId: Number.isFinite(favIdParam) && favIdParam > 0
+      ? favIdParam
+      : null,
   })
   // 与主 App 共用同一套插件（pinia / i18n / toast / 全局组件），pinia 是 common-setup 里的单例
   void setupApp(app)
@@ -281,6 +288,7 @@ async function doSetup(): Promise<boolean> {
     styleEl,
     observer,
     mid,
+    routeKey: spaceRouteKey(),
   }
   everMounted = true
   if (!stopRouteWatch)
@@ -323,7 +331,16 @@ export function isSpaceDrawnPageMounted(): boolean {
 function syncRoute(): void {
   routeTimer = null
   const mid = parseSpaceMid()
-  const shouldOwn = Boolean(mid) && isSpaceHomePath()
+  const shouldOwn = Boolean(mid) && isSpaceOwnedPath()
+  const routeKey = spaceRouteKey()
+
+  // 第 162 轮：同一个 mid 下从 /favlist 切到 /dynamic（或换 fid）也要重建页面，
+  // 否则组件还停在旧标签上（SpacePage 只在 setup 时读一次路由）。
+  if (current && shouldOwn && current.mid === mid && current.routeKey !== routeKey) {
+    teardownSpaceDrawnPage()
+    void setupSpaceDrawnPage()
+    return
+  }
 
   if (current && (!shouldOwn || current.mid !== mid)) {
     teardownSpaceDrawnPage()

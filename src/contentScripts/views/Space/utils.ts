@@ -55,6 +55,55 @@ export function isSpaceHomePath(pathname: string = location.pathname): boolean {
 }
 
 /**
+ * 第 162 轮：本模块接管的子路由白名单。
+ *
+ * 真机（2026-11-26）确认：`/<mid>` 之外，`/<mid>/favlist?fid=`、`/<mid>/lists`、
+ * `/<mid>/dynamic`、`/<mid>/upload` 都是同一套空间站外壳 + 不同内容区，
+ * 原生 favlist 页（aside 收藏夹列表 + 封面头 + 排序 tab + 卡片网格）完全可以自绘。
+ * 其它子路由（`/follows`、`/fans`、`/bangumi`、`/v/note-list` 等）各是一套独立布局，
+ * 继续**不接管**，保证原生页面可用。
+ */
+export const SPACE_OWNED_TABS = [
+  '',
+  'favlist',
+  'lists',
+  'dynamic',
+  'upload',
+] as const
+export type SpaceOwnedTab = typeof SPACE_OWNED_TABS[number]
+
+/**
+ * 路由指纹（第 162 轮）：`slug|fid`。
+ *
+ * SPA 在 /<mid> → /<mid>/favlist?fid=… → /<mid>/dynamic 之间切换时 pathname 变了，
+ * 但 mid 没变 —— 只比较 mid 会让页面停在旧标签。用这个指纹判断「是否需要重建」。
+ */
+export function spaceRouteKey(): string {
+  return `${parseSpaceTab()}|${new URLSearchParams(location.search).get('fid') ?? ''}`
+}
+
+/** 当前子路由是否归本模块接管 */
+export function isSpaceOwnedPath(pathname: string = location.pathname): boolean {
+  const tab = parseSpaceTab(pathname)
+  // /<mid>/upload/video 这类二级子路由也算 upload 家族（SPACE_PATH_RE 只抓到第一段）
+  return (SPACE_OWNED_TABS as readonly string[]).includes(tab)
+}
+
+/** 子路由 slug → 主标签（`/favlist` → 收藏夹 etc.） */
+export function spaceTabFromSlug(slug: string): SpaceMainTabId {
+  switch (slug) {
+    case 'dynamic':
+      return 'dynamic'
+    case 'lists':
+      return 'lists'
+    case 'favlist':
+      return 'favlist'
+    default:
+      return 'home'
+  }
+}
+
+/**
  * 接口里的图片地址统一补成绝对地址。
  *
  * 真机返回过三种写法：`//i0.hdslb.com/…`（协议相对）、`http://i1.hdslb.com/…`、
@@ -243,6 +292,11 @@ export function normalizeRelationStat(raw: unknown): SpaceRelationStat | null {
  * 保证不会因为一个乱写的参数把页面渲染成空白。
  */
 export function parseSpaceMainTab(search: string = location.search): SpaceMainTabId {
+  // 第 162 轮：先看 pathname 的 slug。子路由（/favlist、/dynamic…）是用户直接访问的地址，
+  // 优先级高于 ?tab=；否则从收藏夹子页切回主页时会被残留的查询参数骗回旧标签。
+  const slug = parseSpaceTab()
+  if (slug && (SPACE_OWNED_TABS as readonly string[]).includes(slug))
+    return spaceTabFromSlug(slug)
   const value = new URLSearchParams(search).get(SPACE_TAB_QUERY_KEY)
   if (value && (SPACE_MAIN_TABS as string[]).includes(value))
     return value as SpaceMainTabId
@@ -352,3 +406,43 @@ export function toFavFolderCard(item: FavFolderApiItem, mid: number): FavFolderC
 }
 
 /* #endregion */
+
+/**
+ * 收藏夹条目 → `VideoCard`（第 162 轮）。
+ *
+ * 收藏夹接口的字段形状与 arc/search 不同：封面是 `cover`、时长是秒数 `duration`、
+ * 作者在 `upper` 里、播放量在 `cnt_info.play`。这里统一映射成 VideoCard 的结构。
+ */
+export function toFavVideoCard(item: {
+  bvid?: string
+  title?: string
+  cover?: string
+  duration?: number
+  upper?: { mid?: number, name?: string, face?: string }
+  cnt_info?: { play?: number, danmaku?: number, collect?: number }
+  pubtime?: number
+  id?: number
+  type?: number
+}): Video {
+  const author: Author = {
+    name: item.upper?.name ?? '',
+    mid: item.upper?.mid,
+    authorFace: normalizeUrl(item.upper?.face),
+    authorUrl: item.upper?.mid
+      ? `${NATIVE_SPACE_BASE_URL}/${item.upper.mid}`
+      : '',
+  }
+  return {
+    id: item.id ?? 0,
+    aid: item.id,
+    bvid: item.bvid,
+    title: item.title ?? '',
+    cover: normalizeUrl(item.cover),
+    duration: item.duration,
+    publishedTimestamp: item.pubtime,
+    view: item.cnt_info?.play,
+    danmaku: item.cnt_info?.danmaku,
+    author,
+    threePointV2: [],
+  }
+}

@@ -31,6 +31,7 @@ import { getUserID } from '~/utils/cookie'
 import { numFormatter } from '~/utils/dataFormatter'
 import DynamicList from './components/DynamicList.vue'
 import FavFolders from './components/FavFolders.vue'
+import FavlistPage from './components/FavlistPage.vue'
 import SeriesList from './components/SeriesList.vue'
 import SpaceProfileCard from './components/SpaceProfileCard.vue'
 import SpaceTabs from './components/SpaceTabs.vue'
@@ -45,6 +46,8 @@ const props = defineProps<{
   initialVideos: ArcSearchItem[]
   initialTotal: number
   relationStat: SpaceRelationStatResult
+  /** 地址栏 ?fid=（收藏夹子页），没有则取第一个收藏夹 */
+  initialFavId?: number | null
 }>()
 
 const { t } = useSpaceI18n()
@@ -60,7 +63,7 @@ const upBrief = computed(() => ({
 const sort = ref<SpaceSortId>(DEFAULT_SPACE_SORT)
 const gridRef = ref<InstanceType<typeof SpaceVideoGrid> | null>(null)
 
-/** 主标签：初值按地址栏恢复，刷新后停在原标签 */
+/** 主标签：初值按地址栏恢复；子路由（/favlist、/dynamic…）优先于 ?tab= */
 const mainTab = ref<SpaceMainTabId>(parseSpaceMainTab())
 /** 当前登录用户（判断「收藏夹」是否该出现）；空串 = 未登录 */
 const selfMid = ref<string>(getUserID() || '')
@@ -70,6 +73,7 @@ const isSelf = computed(() => Boolean(selfMid.value) && String(props.mid) === se
 const dynamicRef = ref<InstanceType<typeof DynamicList> | null>(null)
 const seriesRef = ref<InstanceType<typeof SeriesList> | null>(null)
 const favRef = ref<InstanceType<typeof FavFolders> | null>(null)
+const favlistRef = ref<InstanceType<typeof FavlistPage> | null>(null)
 
 /** 排序 tab 的三项（顺序与原生「最新发布 / 最多播放 / 最多收藏」一致） */
 const sortOptions = computed(() => [
@@ -233,6 +237,7 @@ defineExpose({ refreshCurrentTab })
     <DynamicList v-else-if="mainTab === 'dynamic'" ref="dynamicRef" :mid="mid" />
     <SeriesList v-else-if="mainTab === 'lists'" ref="seriesRef" :mid="mid" />
     <FavFolders v-else-if="mainTab === 'fav'" ref="favRef" :mid="mid" />
+    <FavlistPage v-else-if="mainTab === 'favlist'" ref="favlistRef" :mid="mid" :initial-fid="initialFavId" />
 
     <BackToTopButton
       :show-top="showTop"

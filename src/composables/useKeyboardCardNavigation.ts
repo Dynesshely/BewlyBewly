@@ -746,6 +746,10 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
     // 第 157 轮：继续观看轨道是独立的横向滚动区，滚轮应交给它自己，不要被卡片导航吞掉
     if (event.target instanceof Element && event.target.closest('.cw__viewport, .cw__rail, .cw'))
       return
+    // 第 161 轮：自绘页面（个人主页 / 首页自绘层等）有自己的滚动容器，
+    // 全局「锁滚动翻卡」会把它们的滚轮一起吞掉，用户看到的就是「滚轮滚不动」。
+    if (event.target instanceof Element && event.target.closest('.bewly-space-shell, #bewly-space-drawn-root, .bewly-drawn-shell, #bewly-home-drawn-root'))
+      return
     // 聚焦浏览模式自己处理滚轮
     if (isFocusBrowseMode())
       return

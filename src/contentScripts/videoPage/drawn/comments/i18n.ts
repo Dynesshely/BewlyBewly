@@ -121,6 +121,15 @@ export interface CommentDrawnMessages {
   composerLoginHint: string
   composerLogin: string
   composerPosted: string
+  // 回复指定评论（第 167 轮）
+  /** 一级列表 / 二级页每条评论的回复按钮文字 */
+  reply: string
+  /** 回复按钮的无障碍名称 + 回复态提示条文案：`{name}` 是对方昵称 */
+  replyTo: string
+  /** 回复态下的「取消回复」按钮 */
+  cancelReply: string
+  /** 楼中楼回复发送成功后的 toast */
+  replyPosted: string
   /** 图片预览按钮的无障碍名称前缀 */
   picturesPreview: string
   // 时间
@@ -189,6 +198,10 @@ const CMN_CN: CommentDrawnMessages = {
   composerLoginHint: '登录后可以发评论',
   composerLogin: '去登录',
   composerPosted: '评论已发布',
+  reply: '回复',
+  replyTo: '回复 @{name}',
+  cancelReply: '取消回复',
+  replyPosted: '回复已发送',
   picturesPreview: '预览图片',
   time: {
     justNow: '刚刚',
@@ -260,6 +273,10 @@ const CMN_TW: CommentDrawnMessages = {
   composerLoginHint: '登入後可以發留言',
   composerLogin: '去登入',
   composerPosted: '留言已發佈',
+  reply: '回覆',
+  replyTo: '回覆 @{name}',
+  cancelReply: '取消回覆',
+  replyPosted: '回覆已發送',
   picturesPreview: '預覽圖片',
   time: {
     justNow: '剛剛',
@@ -328,6 +345,10 @@ const JYUT: CommentDrawnMessages = {
   composerLoginHint: '登入咗就發得留言',
   composerLogin: '去登入',
   composerPosted: '留言發佈咗',
+  reply: '回覆',
+  replyTo: '回覆 @{name}',
+  cancelReply: '唔覆喇',
+  replyPosted: '回覆發送咗',
   picturesPreview: '睇圖',
   time: {
     justNow: '啱啱',
@@ -399,6 +420,10 @@ const EN: CommentDrawnMessages = {
   composerLoginHint: 'Sign in to comment',
   composerLogin: 'Sign in',
   composerPosted: 'Comment posted',
+  reply: 'Reply',
+  replyTo: 'Reply to @{name}',
+  cancelReply: 'Cancel reply',
+  replyPosted: 'Reply posted',
   picturesPreview: 'Preview image',
   time: {
     justNow: 'just now',

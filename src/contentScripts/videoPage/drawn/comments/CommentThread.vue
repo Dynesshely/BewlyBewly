@@ -16,6 +16,11 @@
  *    （列表项与二级页的根评论是同一份数据，父级改一次两处同步）。
  * 2. 「共 N 条回复」由内联展开改成 emit('openReplies')，由 CommentList 切二级页；
  *    本组件不再自己请求楼中楼（fetchReplies 的调用点上移到父级）。
+ *
+ * # 第 167 轮：新增「回复」按钮
+ *
+ * 只 emit('reply', item) —— 回复态（root / parent 怎么算、输入框怎么切）全部由父级管：
+ * 一级列表里 root = 这条的 rpid；二级页的楼中楼条目回的是「这一楼」，root 用二级页根评论。
  */
 import type { CommentItem } from './types'
 import { computed } from 'vue'
@@ -43,6 +48,8 @@ const emit = defineEmits<{
   (e: 'toggleLike', item: CommentItem): void
   /** 点击「共 N 条回复」：父级切到二级页 */
   (e: 'openReplies', item: CommentItem): void
+  /** 点击「回复」：父级切换输入框的回复态（第 167 轮） */
+  (e: 'reply', item: CommentItem): void
 }>()
 
 const { t } = useCommentDrawnI18n()
@@ -94,6 +101,15 @@ function onLike(): void {
 
 function onOpenReplies(): void {
   emit('openReplies', props.item)
+}
+
+/** 回复按钮的无障碍名称：「回复 @某某」 */
+const replyAria = computed(() => fillNamed(t.value.replyTo, {
+  name: props.item.uname || t.value.anonymous,
+}))
+
+function onReply(): void {
+  emit('reply', props.item)
 }
 </script>
 
@@ -157,6 +173,21 @@ function onOpenReplies(): void {
         <span v-if="item.upLiked" class="bcd-thread__flag">{{ t.upLiked }}</span>
         <span v-if="item.upReplied" class="bcd-thread__flag">{{ t.upReplied }}</span>
         <span class="bcd-thread__spacer" />
+        <!--
+          第 167 轮：回复按钮。root / parent 由父级按「一级列表 vs 二级页」算，
+          这里只带上被回复条目的 rpid 与昵称。
+        -->
+        <button
+          type="button"
+          class="bcd-thread__reply"
+          :aria-label="replyAria"
+          :title="replyAria"
+          :data-rpid="item.rpid"
+          data-bcd-reply
+          @click="onReply"
+        >
+          {{ t.reply }}
+        </button>
         <!--
           第 163 轮：点赞从 <span> 变成真按钮。
           - aria-pressed 表达「已赞 / 未赞」两态；
@@ -379,6 +410,36 @@ function onOpenReplies(): void {
  * 即此原因），所以这里的关键属性都带 !important。
  * 激活态只换主题色（不加动画），prefers-reduced-motion 下连过渡也去掉。
  */
+/**
+ * 回复按钮（第 167 轮）。
+ *
+ * 与点赞按钮同口径：B 站全局 button 样式会塞背景 / 边框，关键属性带 !important。
+ */
+.bcd-thread__reply {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--bew-text-3) !important;
+  cursor: pointer;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.bcd-thread__reply:hover {
+  color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%))) !important;
+  background: var(--bew-fill-1) !important;
+}
+
 .bcd-thread__like {
   display: inline-flex;
   gap: 4px;
@@ -429,6 +490,7 @@ function onOpenReplies(): void {
 }
 
 .bcd-thread__like:focus-visible,
+.bcd-thread__reply:focus-visible,
 .bcd-thread__more:focus-visible {
   outline: 2px solid var(--bew-theme-color, hsl(195 100% 42%));
   outline-offset: 2px;
@@ -501,7 +563,8 @@ function onOpenReplies(): void {
 
 @media (prefers-reduced-motion: reduce) {
   .bcd-thread,
-  .bcd-thread__like {
+  .bcd-thread__like,
+  .bcd-thread__reply {
     transition: none;
   }
 }

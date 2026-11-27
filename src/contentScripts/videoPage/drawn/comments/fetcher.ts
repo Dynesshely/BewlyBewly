@@ -416,48 +416,152 @@ export async function fetchSelfProfile(): Promise<SelfProfile | null> {
 }
 
 /**
- * 发表主评论（`POST /x/v2/reply/add`）。
+ * 楼中楼的定位：`root` 是整楼的根（主评论 rpid），`parent` 是直接回复的那条。
  *
- * 真机约束：需要 cookie 里的 `bili_jct` 做 csrf；未登录返回 `code -101`。
- * 成功后返回 rpid（字符串），接口不给 rpid 时返回空串、由调用方本地插入。
+ * 语义（真机 2026-11-27 实测复核，见下方 {@link addComment} 的表）：
+ *   - 回复主评论自己：`root = parent = 主评论 rpid`；
+ *   - 回复楼中楼里的某条：`root = 主评论 rpid`、`parent = 被回复那条的 rpid`。
  */
-export async function addComment(aid: number, message: string): Promise<{ ok: boolean, rpid: string, message: string }> {
+export interface CommentTarget {
+  root: string
+  parent: string
+}
+
+/** `/x/v2/reply/add` 的失败文案（按 code 分类，其余透传接口 message） */
+export function addCommentErrorTip(code: number, message?: string): string {
+  if (code === -101)
+    return '请先登录后再发评论'
+  if (code === -111)
+    return '登录状态异常，请刷新页面后重试'
+  if (code === -352)
+    return '操作太频繁，请稍后再试'
+  if (code === 12002)
+    return '该视频已关闭评论区'
+  if (code === 12061)
+    return '这条评论已被删除'
+  return message
+    ? `发表失败：${message}`
+    : `发表失败（code ${code}）`
+}
+
+/** 发表结果：成功时带上服务端回传的完整评论（已归一化），供列表本地插入 */
+export interface AddCommentResult {
+  ok: boolean
+  /** 新评论 rpid（字符串）；接口没给时为空串 */
+  rpid: string
+  /** 失败文案（成功时是原文，调用方不用它） */
+  message: string
+  /** 服务端回传的 `data.reply` 归一化后的条目；拿不到时为 null */
+  item: CommentItem | null
+}
+
+/**
+ * 发表评论 / 楼中楼回复（`POST /x/v2/reply/add`）。
+ *
+ * # 真机实测（2026-11-27，CDP 9333，登录态 mid=1961641805，BV1GJ411x7h7 / aid=80433022）
+ *
+ * | 场景 | 结果 |
+ * |---|---|
+ * | 回复主评论（`root = parent = 3760801399`） | `code 0`；`data.reply.root = data.reply.parent = 3760801399`，rpid 325303050160 |
+ * | 回复楼中楼某条（`root = 3760801399`、`parent = 4012538137`） | `code 0`；`data.reply.root = 3760801399`、`data.reply.parent = 4012538137`（**parent 就是被回复那条**） |
+ * | 回复楼中楼某条时的正文 | 服务端**自动加前缀**「回复 @对方 :」，`data.reply.content.message` 里带；本地插入必须用回传正文，不要用输入框原文 |
+ * | 假 csrf | `code -111`「CSRF 校验失败」 |
+ * | 不带 cookie（含 csrf） | `code -101`「账号未登录」 |
+ * | 成功后 `data` | `{ rpid, rpid_str, root, parent, success_toast, reply: <完整评论对象> }` —— `reply` 可直接走 `normalizeComment` |
+ *
+ * 请求体：`oid=<aid>&type=1&message=<text>&csrf=<bili_jct>`，楼中楼再带 `root` / `parent`
+ * （与旧实现 `videoPage/commentList.ts` 第 541~570 行一致）。
+ */
+export async function addComment(aid: number, message: string, target?: CommentTarget): Promise<AddCommentResult> {
   const text = message.trim()
-  if (!text)
-    return { ok: false, rpid: '', message: '' }
-  if (text.length > MAX_COMMENT_LENGTH)
-    return { ok: false, rpid: '', message: `评论不能超过 ${MAX_COMMENT_LENGTH} 字` }
+  if (!text) {
+    return {
+      ok: false,
+      rpid: '',
+      message: '',
+      item: null,
+    }
+  }
+  if (text.length > MAX_COMMENT_LENGTH) {
+    return {
+      ok: false,
+      rpid: '',
+      message: `评论不能超过 ${MAX_COMMENT_LENGTH} 字`,
+      item: null,
+    }
+  }
   const csrf = readCookie('bili_jct')
-  if (!csrf)
-    return { ok: false, rpid: '', message: '请先登录后再发评论' }
+  if (!csrf) {
+    return {
+      ok: false,
+      rpid: '',
+      message: '请先登录后再发评论',
+      item: null,
+    }
+  }
 
   await waitForSlot()
   const controller = new AbortController()
   const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
   try {
-    const body = new URLSearchParams({
+    const params: Record<string, string> = {
       oid: String(aid),
       type: '1',
       message: text,
       csrf,
-    })
+    }
+    // 楼中楼：两个字段必须**同时**带上，只给 root 会被服务端当成主评论（实测）
+    if (target?.root && target?.parent) {
+      params.root = String(target.root)
+      params.parent = String(target.parent)
+    }
     const response = await fetch(`${API_ORIGIN}/x/v2/reply/add`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
-      body: body.toString(),
+      body: new URLSearchParams(params).toString(),
       signal: controller.signal,
     })
-    const payload = await response.json() as { code?: number, message?: string, data?: { rpid?: number | string } }
-    if (payload?.code !== 0)
-      return { ok: false, rpid: '', message: payload?.message || `发表失败（code ${payload?.code}）` }
+    const payload = await response.json() as {
+      code?: number
+      message?: string
+      data?: { rpid?: number | string, reply?: Record<string, any> | null }
+    }
+    const code = typeof payload?.code === 'number'
+      ? payload.code
+      : -1
+    if (code !== 0) {
+      return {
+        ok: false,
+        rpid: '',
+        message: addCommentErrorTip(code, payload?.message),
+        item: null,
+      }
+    }
     const rpid = payload.data?.rpid !== undefined
       ? String(payload.data.rpid)
       : ''
-    return { ok: true, rpid, message: text }
+    // 服务端回传的完整评论：字段与列表接口一致，直接归一化后本地插入（含「回复 @x :」前缀）
+    const rawReply = payload.data?.reply && typeof payload.data.reply === 'object'
+      ? payload.data.reply
+      : null
+    const item = rawReply
+      ? normalizeComment(rawReply, ownerMidCache)
+      : null
+    return {
+      ok: true,
+      rpid: item?.rpid || rpid,
+      message: text,
+      item: item?.rpid ? item : null,
+    }
   }
   catch (error) {
-    return { ok: false, rpid: '', message: (error as Error)?.message || '发表失败' }
+    return {
+      ok: false,
+      rpid: '',
+      message: (error as Error)?.message || '发表失败',
+      item: null,
+    }
   }
   finally {
     window.clearTimeout(timer)

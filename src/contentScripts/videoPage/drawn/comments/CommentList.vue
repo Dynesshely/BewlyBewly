@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DanmakuItem } from './danmakuList'
 /**
  * 自绘评论列表容器（第 110 轮）。
  *
@@ -20,15 +21,29 @@
  * 现在改成「评论面板整体切页」：CommentList 持有 `subpage` 状态与整页渲染分支，
  * CommentThread 只负责 `emit('openReplies', item)` —— 单条评论组件保持无请求、无全局状态。
  *
- * # 为什么二级页隐藏输入框（而不是按根评论回复）
+ * # 第 167 轮：二级页有了自己的输入框 + 一级列表有「回复」按钮
  *
- * CommentComposer 走 `addComment(aid, message)`，请求体只有 `oid/type/message/csrf`，
- * **没有 root / parent** —— 它只能发主评论。若在二级页保留它，用户会以为自己在回复楼主、
- * 实际却发到了主评论区（错位且无法撤回）。要支持楼内回复得同时改 addComment 的签名、
- * 输入框的占位与状态，并新测一遍 `/x/v2/reply/add` 的 root/parent 语义；那属于另一批改动，
- * 本轮按「隐藏 + 保留输入框在主列表」处理：返回列表后照常可以发主评论。
+ * 第 163 轮把 `CommentComposer` 在二级页里整个 v-show 掉，理由是 `addComment` 只会发主评论。
+ * 用户反馈「子评论的评论区没有评论发送区域」，本轮把这条链路补全：
+ *
+ *   CommentThread --emit('reply')--> CommentList 记下 replyTarget（rpid / name / root）
+ *     --> CommentComposer(:reply-to) 进入回复态（占位「回复 @某某」+ 取消回复 + 左侧主题色竖线）
+ *     --> addComment(aid, message, { root, parent }) --> `/x/v2/reply/add` 带上 root / parent
+ *
+ * 状态机（第 167 轮新增，与第 163 轮的 list | subpage 正交）：
+ * ```
+ *   replyTarget = null（发主评论）
+ *     --点「回复」--> replyTarget = { rpid, name, root }
+ *     --取消回复 / Esc / 切排序 / 切视频 / 进出二级页--> null
+ *   二级页：没有显式 replyTarget 时，输入框恒处于「回复根评论」态（root = parent = 根 rpid）
+ * ```
+ *
+ * 回复态只在**显式点过某条回复**时存在（`replyTarget !== null`）；
+ * 二级页里「默认回复楼主」是这一页的基线态，不算回复态 —— 否则 Esc 永远退不出二级页。
+ * 发送成功后按目标分流：二级页 → 插到列表末尾并滚到位；一级列表回复主评论 → 只把该楼 rcount +1；
+ * 发主评论 → 重拉第一页（沿用旧逻辑）。
  */
-import type { DanmakuItem } from './danmakuList'
+import type { CommentTarget } from './fetcher'
 import type { CommentItem, CommentSort } from './types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommentComposer from './CommentComposer.vue'
@@ -261,6 +276,89 @@ const subpageName = computed(() => subpageRoot.value?.uname || t.value.anonymous
 /** 二级页标题：「回复 @某某」 */
 const subpageTitleText = computed(() => fillNamed(t.value.subpageTitle, { name: subpageName.value }))
 
+// ============================ 回复态（第 167 轮） ============================
+
+/**
+ * 回复态目标。
+ *
+ * - 一级列表点某条评论的「回复」：`root = rpid = 该条 rpid`（回复主评论自己）；
+ * - 二级页点楼中楼某条的「回复」：`root = 二级页根评论 rpid`、`rpid = 被回复那条`。
+ */
+interface ReplyTarget {
+  /** 被回复那条的 rpid（= 请求体的 parent） */
+  rpid: string
+  /** 被回复者昵称（输入框占位用） */
+  name: string
+  /** 整楼根 rpid（= 请求体的 root） */
+  root: string
+}
+
+/** 用户**显式**点过「回复」的目标；null 表示没在回复任何一条 */
+const replyTarget = ref<ReplyTarget | null>(null)
+/** 输入框实例（取消 / 切换回复态后把焦点还给它） */
+const composerRef = ref<InstanceType<typeof CommentComposer> | null>(null)
+
+/** 二级页的基线回复目标：root = parent = 根评论 rpid */
+const subpageReplyTarget = computed<ReplyTarget | null>(() => {
+  const root = subpageRoot.value
+  if (!root?.rpid)
+    return null
+  return {
+    rpid: root.rpid,
+    name: root.uname || t.value.anonymous,
+    root: root.rpid,
+  }
+})
+
+/**
+ * 实际传给输入框的回复目标。
+ *
+ * 二级页里恒有一个（默认回复楼主），一级列表里只有显式点过回复才有。
+ * 显式目标必须属于当前这一楼，否则退回「回复楼主」——避免返回一级页 / 切视频后
+ * 残留一个 root 对不上的目标。
+ */
+const composerReplyTo = computed<ReplyTarget | null>(() => {
+  if (isSubpage.value) {
+    const explicit = replyTarget.value
+    if (explicit && subpageRoot.value && explicit.root === subpageRoot.value.rpid)
+      return explicit
+    return subpageReplyTarget.value
+  }
+  return replyTarget.value
+})
+
+/** 点某条评论的「回复」：未登录只提示，不进入回复态（与点赞同口径） */
+function onReplyTo(item: CommentItem): void {
+  if (!item.rpid)
+    return
+  if (!isCommentLoggedIn()) {
+    showLikeToast(t.value.loginRequired)
+    return
+  }
+  const root = isSubpage.value && subpageRoot.value
+    ? subpageRoot.value.rpid
+    : item.rpid
+  replyTarget.value = {
+    rpid: item.rpid,
+    name: item.uname || t.value.anonymous,
+    root,
+  }
+  // 点完「回复」直接把光标放进输入框（同一目标连点时 watch 不触发，这里兜底）
+  void nextTick(() => composerRef.value?.focusInput())
+}
+
+/** 退出回复态（「取消回复」/ Esc） */
+function cancelReply(): void {
+  replyTarget.value = null
+}
+
+/** 把刚发出的楼中楼滚到可视区（二级页的滚动容器是 bodyRef） */
+async function scrollToSubpageItem(rpid: string): Promise<void> {
+  await nextTick()
+  const el = bodyRef.value?.querySelector<HTMLElement>(`[data-rpid="${rpid}"]`)
+  el?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+}
+
 // ============================ 点赞（第 163 轮） ============================
 
 /**
@@ -368,6 +466,8 @@ async function openReplies(item: CommentItem): Promise<void> {
   // 二级页里没有列表哨兵：先断观察器，避免二级页滚动时误触发主列表加载更多
   observer?.disconnect()
   observer = null
+  // 进楼中楼：清掉一级列表里的回复态（二级页自带「回复楼主」基线态）
+  replyTarget.value = null
   subpageRoot.value = item
   subpageItems.value = []
   subpagePage.value = 0
@@ -385,6 +485,8 @@ async function closeSubpage(): Promise<void> {
   if (!subpageRoot.value)
     return
   const rpid = subpageRoot.value.rpid
+  // 返回一级页：回复态与二级页一起清空，输入框占位回到「发一条友善的评论」
+  replyTarget.value = null
   subpageRoot.value = null
   subpageItems.value = []
   subpagePage.value = 0
@@ -447,15 +549,26 @@ function loadMoreSubpage(): void {
 }
 
 /**
- * Esc 返回二级页（一级列表下不拦截，交给页面原生行为）。
+ * Esc：**先取消回复态，再退出二级页**（第 167 轮），一级列表下没有回复态就不拦（交给页面原生行为）。
  *
  * 挂在 window 的**捕获阶段**而不是面板容器上：返回按钮点击后焦点在按钮上、
  * 用户也可能点了别处，容器级监听会在焦点离开面板时失效；捕获阶段还能抢在
  * 播放页快捷键（shortcuts.ts）之前消费掉这次 Esc，避免它被当成「退出全屏」。
- * 输入框 / 可编辑元素里的 Esc 不拦（用户可能在取消输入）。
+ *
+ * 回复态优先于「输入框 / 可编辑元素不拦」：用户正在输入框里回复某条时按 Esc，
+ * 期望的是退出回复、而不是什么都不发生。二级页的**基线**回复态（默认回复楼主）
+ * 不算回复态，所以那一步仍会正常退出二级页。
  */
 function onWindowKeydown(event: KeyboardEvent): void {
-  if (event.key !== 'Escape' || !isSubpage.value)
+  if (event.key !== 'Escape')
+    return
+  if (replyTarget.value) {
+    event.preventDefault()
+    event.stopPropagation()
+    cancelReply()
+    return
+  }
+  if (!isSubpage.value)
     return
   const target = event.target as HTMLElement | null
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
@@ -530,6 +643,8 @@ async function loadPage(nextPage: number): Promise<void> {
 async function changeSort(next: CommentSort): Promise<void> {
   if (next === sort.value)
     return
+  // 切排序会整列表换一批：回复态跟着清掉，避免回复到「已经不在列表里」的条目上
+  replyTarget.value = null
   sort.value = next
   items.value = []
   page.value = 0
@@ -561,8 +676,53 @@ function toggleOnlyUp(): void {
   onlyUp.value = !onlyUp.value
 }
 
-/** 输入框发表成功：重新拉第一页（拿到服务端返回的完整字段，含置顶 / UP 标记） */
-async function onPosted(): Promise<void> {
+/**
+ * 输入框发表成功（第 167 轮扩展）。
+ *
+ * 按目标分流，尽量**不重拉整页**（重拉会把用户甩回列表顶部、二级页还会回到第 1 页）：
+ *
+ * | 场景 | 处理 |
+ * |---|---|
+ * | 二级页（回复楼主 / 回复某条楼中楼） | 服务端回传的 `data.reply` 归一化后插到**列表末尾**，根评论 rcount +1，滚到位 |
+ * | 一级列表里回复某条主评论 | 该条 rcount +1，不动滚动位置 |
+ * | 发主评论（无回复目标） | 重拉第一页（拿到置顶 / UP 标记等完整字段，沿用旧逻辑） |
+ *
+ * 二级页插入依赖接口回传的完整评论（`data.reply`，真机实测有）；
+ * 万一没回传就退化成「拉下一页」，宁可多一次请求也不让用户以为发丢了。
+ */
+async function onPosted(payload: { rpid: string, item: CommentItem | null, target: CommentTarget | null }): Promise<void> {
+  // 发完就退出显式回复态：二级页回到「回复楼主」，一级列表回到「发一条友善的评论」
+  replyTarget.value = null
+
+  if (isSubpage.value && subpageRoot.value) {
+    const created = payload.item
+    if (created?.rpid) {
+      if (!subpageItems.value.some(prev => prev.rpid === created.rpid))
+        subpageItems.value = [...subpageItems.value, created]
+      subpageTotal.value += 1
+      subpageRoot.value.rcount += 1
+      document.documentElement.dataset.bewlyCommentSubpageReply
+        = `ok(root=${subpageRoot.value.rpid},rpid=${created.rpid})`
+      await scrollToSubpageItem(created.rpid)
+    }
+    else {
+      await loadSubpage(subpagePage.value + 1 || 1)
+    }
+    showLikeToast(t.value.replyPosted)
+    return
+  }
+
+  if (payload.target) {
+    const parent = items.value.find(entry => entry.rpid === payload.target?.root)
+    if (parent)
+      parent.rcount += 1
+    document.documentElement.dataset.bewlyCommentReply
+      = `ok(root=${payload.target.root},rpid=${payload.rpid || '?'})`
+    showLikeToast(t.value.replyPosted)
+    return
+  }
+
+  showLikeToast(t.value.composerPosted)
   await loadPage(1)
 }
 
@@ -608,6 +768,7 @@ onBeforeUnmount(() => {
 
 watch(() => props.aid, async () => {
   // 换视频：二级页必须回到一级列表（否则会停在别的视频的楼中楼里）
+  replyTarget.value = null
   subpageRoot.value = null
   subpageItems.value = []
   subpagePage.value = 0
@@ -645,6 +806,7 @@ defineExpose({
   getItems: () => items.value,
   /** 重新拉第一页（切视频后由挂载层调用） */
   reload: async () => {
+    replyTarget.value = null
     subpageRoot.value = null
     subpageItems.value = []
     subpagePage.value = 0
@@ -667,6 +829,20 @@ defineExpose({
       void openReplies(hit)
   },
   closeSubpage: () => closeSubpage(),
+  /** 第 167 轮：回复态的公开面（调试 / e2e 断言用） */
+  getReplyTarget: () => replyTarget.value,
+  getComposerReplyTo: () => composerReplyTo.value,
+  cancelReply: () => cancelReply(),
+  /** 让某条评论进入回复态（rpid 命中列表 / 二级页 / 根评论时） */
+  replyTo: (rpid: string) => {
+    const hit = items.value.find(entry => entry.rpid === rpid)
+      ?? subpageItems.value.find(entry => entry.rpid === rpid)
+      ?? (subpageRoot.value?.rpid === rpid
+        ? subpageRoot.value
+        : null)
+    if (hit)
+      onReplyTo(hit)
+  },
   toggleLike: (rpid: string) => {
     const hit = items.value.find(entry => entry.rpid === rpid)
       ?? subpageItems.value.find(entry => entry.rpid === rpid)
@@ -797,6 +973,7 @@ defineExpose({
           hide-replies
           :like-pending="likePending.has(subpageRoot.rpid)"
           @toggle-like="onToggleLike"
+          @reply="onReplyTo"
         />
 
         <div v-if="subpageLoading && !subpageItems.length" class="bcd-subpage__hint" data-comment-subpage-loading>
@@ -823,6 +1000,7 @@ defineExpose({
               hide-replies
               :like-pending="likePending.has(reply.rpid)"
               @toggle-like="onToggleLike"
+              @reply="onReplyTo"
             />
           </li>
         </ul>
@@ -893,6 +1071,7 @@ defineExpose({
             :like-pending="likePending.has(item.rpid)"
             @toggle-like="onToggleLike"
             @open-replies="openReplies"
+            @reply="onReplyTo"
           />
         </template>
 
@@ -1049,10 +1228,19 @@ defineExpose({
 
     <!--
       自绘输入框：原生输入框在接管后拿不到（见 CommentComposer 顶部说明）。
-      第 163 轮：二级页（楼中楼）里隐藏 —— CommentComposer 只能发主评论
-      （addComment 的请求体没有 root / parent），留在二级页会让用户误以为在回复楼主。
+      第 167 轮：二级页里**也保留**——此时它恒处于「回复根评论」态
+      （reply-to 由 composerReplyTo 给出 root = parent = 根评论 rpid），
+      一级列表里点某条评论的「回复」再切成针对那一条。
     -->
-    <CommentComposer v-show="panel === 'comments' && !isSubpage" :aid="aid" @posted="onPosted" />
+    <CommentComposer
+      v-show="panel === 'comments'"
+      ref="composerRef"
+      :aid="aid"
+      :reply-to="composerReplyTo"
+      :can-cancel-reply="!isSubpage || replyTarget !== null"
+      @posted="onPosted"
+      @cancel-reply="cancelReply"
+    />
     <!--
       点赞结果的局部提示（全局 toast 在页面 shadow 里，评论区看不到）。
       ⚠️ 不做淡入淡出：CSS transition 在页面 hidden（后台标签 / 最小化）时**不会推进**，

@@ -26,7 +26,7 @@ const placement = ref<'top' | 'bottom'>('top')
 const coords = ref({ top: 0, left: 0 })
 /** 箭头相对面板左边缘的位置：面板被视口夹住时，箭头仍然指向按钮 */
 const arrowLeft = ref<number | null>(null)
-const copied = ref<'link' | 'embed' | ''>('')
+const copied = ref<'link' | 'embed' | 'titleLink' | ''>('')
 
 const embedCode = computed(() => `<iframe src="//player.bilibili.com/player.html?bvid=${extractBvid(props.url)}" scrolling="no" border="0" framespacing="0" allowfullscreen="true"></iframe>`)
 
@@ -60,7 +60,15 @@ function position(): void {
   arrowLeft.value = Math.min(Math.max(16, anchorCenter - left), rect.width - 16)
 }
 
-async function copy(text: string, kind: 'link' | 'embed'): Promise<void> {
+/** 第 164 轮：「复制带标题的链接」——原版复制按钮就是这个格式 `【标题】链接` */
+const titleLink = computed(() => {
+  const title = (props.title || '').trim()
+  return title
+    ? `【${title}】${props.url}`
+    : props.url
+})
+
+async function copy(text: string, kind: 'link' | 'embed' | 'titleLink'): Promise<void> {
   let ok = false
   try {
     await navigator.clipboard.writeText(text)
@@ -208,6 +216,16 @@ onBeforeUnmount(() => {
         <input class="bvp-share__input" :value="url" readonly :aria-label="t.linkLabel" @focus="($event.target as HTMLInputElement).select()">
         <button type="button" class="bvp-share__copy" :class="{ 'is-copied': copied === 'link' }" @click="copy(url, 'link')">
           {{ copied === 'link' ? t.copied : t.copy }}
+        </button>
+      </div>
+    </div>
+
+    <div class="bvp-share__field">
+      <span class="bvp-share__label">{{ t.titleLinkLabel }}</span>
+      <div class="bvp-share__row">
+        <input class="bvp-share__input" :value="titleLink" readonly :aria-label="t.titleLinkLabel" @focus="($event.target as HTMLInputElement).select()">
+        <button type="button" class="bvp-share__copy" :class="{ 'is-copied': copied === 'titleLink' }" @click="copy(titleLink, 'titleLink')">
+          {{ copied === 'titleLink' ? t.copied : t.copy }}
         </button>
       </div>
     </div>

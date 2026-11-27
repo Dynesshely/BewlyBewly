@@ -610,7 +610,11 @@ function renderToolbar(host: HTMLElement): void {
         // （实测 .bpx-player-share-panel visibility:hidden 且是空节点），用户看到的就是点了没反应。
         if (action.key === 'share') {
           const url = location.href.split('#')[0]
-          const title = document.title || document.querySelector('h1')?.textContent?.trim() || ''
+          // 第 164 轮：标题优先用页面上真实视频标题（document.title 带着「_哔哩哔哩_bilibili」后缀，
+          // 拼成 `【标题】链接` 会多出一串站点名）
+          const title = document.querySelector<HTMLElement>('#bewly-info-bar .bvp-info__title')?.textContent?.trim()
+            || document.querySelector<HTMLElement>('h1[class*="video-title"], .video-info-title h1')?.textContent?.trim()
+            || document.title.replace(/_[^_]*$/, '')
           if (!isSharePanelOpen()) {
             openSharePanel({
               anchor: button,

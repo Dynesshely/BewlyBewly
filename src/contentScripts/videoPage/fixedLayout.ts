@@ -170,7 +170,37 @@ const COLUMN_GUTTER = 24
 /** 播放器原来的行内高度（卸载时恢复） */
 let originalPlayerHeight = ''
 let originalPlayerMinHeight = ''
+/**
+ * 第 164 轮：网页全屏分支强制钉在 `#mirror-vdcon` 上的行内高度。
+ *
+ * 只有这个分支需要把 grid 容器拉到「顶栏以下整窗」——右列在网页全屏下是 `display: none`，
+ * 不拉高的话 `#playerWrap` 的 100vh−top 会被容器的 `overflow: hidden` 裁掉底部。
+ * 非空即表示「我们在接管 mirror 高度」，离开该分支时必须交还，否则退出网页全屏后
+ * 容器仍比正常布局高（残留高度）。空串 = 当前没接管。
+ */
+let forcedMirrorHeight = ''
 let applied = false
+
+/**
+ * 交还网页全屏分支对 `#mirror-vdcon` 行内高度的接管（幂等）。
+ *
+ * 调用点：applyLayout 每拍在「不是网页全屏」时调用一次，以及 clearFixedLayout()。
+ * 后续若第 151 轮的右列全高逻辑需要该行内高度，它会在同一次 applyLayout 里重新写上。
+ */
+function resetForcedMirrorHeight(): void {
+  if (!forcedMirrorHeight)
+    return
+  forcedMirrorHeight = ''
+  const mirror = document.getElementById('mirror-vdcon')
+  if (!mirror)
+    return
+  // 直接 removeProperty 会把容器高度丢给内容撑（真机 824 vs 原 1126，底部多出一条空白）。
+  // 这里写回第 151 轮「右列铺到视口底部」的同一条公式（纯算术，不读自己被写过的值）：
+  // 窄屏分支提前 return、走不到第 151 轮的写入，所以必须在这里补上。
+  const top = Math.max(0, Math.round(mirror.getBoundingClientRect().top))
+  mirror.style.setProperty('height', `${Math.max(0, window.innerHeight - top - RAIL_BOTTOM_GAP)}px`, 'important')
+  mirror.style.setProperty('max-height', 'none', 'important')
+}
 
 function getMirror(): HTMLElement | null {
   return document.querySelector<HTMLElement>('#mirror-vdcon')
@@ -275,6 +305,21 @@ function applyLayout(mirror: HTMLElement, playerWrap: HTMLElement): void {
   // 第 48 轮：窄视口（含 iframe 抽屉）走「上下分区」——播放器在上、评论区在下、轨道隐藏。
   const narrowLayout = window.innerWidth < NARROW_VIEWPORT_WIDTH
     || window.innerHeight < NARROW_VIEWPORT_HEIGHT
+  /**
+   * 第 164 轮：网页全屏（窗口内全屏）单独走「铺满整窗」分支，不再 16:9 反算。
+   *
+   * 优先级高于窄屏上下分区：网页全屏本身就是「把播放器铺满窗口」的显式诉求，
+   * 而页面级 CSS 在这个模式下已经把右列（评论列）藏掉了 —— 再按窄屏留 220px
+   * 给下方评论，只会得到「316×178 的小播放器 + 一大片空白」。
+   * 窄屏 + 非网页全屏（normal / wide）仍照旧走上下分区，那条路径不受影响。
+   */
+  // 真·全屏（F 键 / Fullscreen API）不算「窗口内全屏」：那时浏览器只渲染 fullscreen 元素，
+  // 页面布局不参与所见，保持原行为以免和 B 站的全屏尺寸计算打架。
+  const nativeFullscreen = Boolean(document.fullscreenElement)
+  const webfullLayout = mode === 'webfull' && !nativeFullscreen
+  // 离开网页全屏（含降到窄屏）时，把本分支强制写过的 mirror 高度交还给第 151 轮的逻辑
+  if (!webfullLayout)
+    resetForcedMirrorHeight()
   const singleColumn = mode !== 'normal' || narrowLayout
   // 网页全屏必须隐藏轨道（会盖播放器）；宽屏下评论区已隐藏，轨道再留着会把 16:9 播放器压小，
   // 所以宽屏也一并隐藏（用户诉求是「播放器占满」，视觉上更连贯）。
@@ -338,7 +383,8 @@ function applyLayout(mirror: HTMLElement, playerWrap: HTMLElement): void {
   //   上：信息栏 / 播放器 / 工具栏 / 标签（左列）
   //   下：评论区（右列变成第二行，高度 = dock 剩余）
   // 轨道隐藏、不预留空间；播放器优先按内容宽 16:9，超出高度预算时按高度反算宽度。
-  if (narrowLayout) {
+  // 第 164 轮：网页全屏优先于上下分区（理由见上面 webfullLayout 的注释）。
+  if (narrowLayout && !webfullLayout) {
     const dockH = Math.max(
       MIN_DOCK_PLAYER_HEIGHT + NARROW_COMMENT_MIN_HEIGHT,
       window.innerHeight - topOffset - DOCK_BOTTOM_MARGIN,
@@ -383,6 +429,68 @@ function applyLayout(mirror: HTMLElement, playerWrap: HTMLElement): void {
   }
 
   document.documentElement.classList.remove(NARROW_CLASS)
+
+  /**
+   * ===== 第 164 轮：网页全屏（窗口内全屏）铺满整窗 =====
+   *
+   * 回归根因（真机 2064×1218 实测）：
+   * 网页全屏与宽屏共用同一套「16:9 反算」——右列被页面级 CSS 隐藏后可用宽从 917 涨到 1273，
+   * 于是播放器只是**变宽**（1273×716，居中在 x=396），既没吃满 2016 的内容宽，
+   * 也没吃满 1218−80 的高度，和宽屏长得一模一样。
+   *
+   * 修法：网页全屏不再参与 16:9 反算，直接写「满宽 + 满高」：
+   *    宽度 = 内容宽（视口宽 − #mirror-vdcon 左右 padding）
+   *    高度 = 视口高 − 容器顶边（Bewly 顶栏 64 + 容器上边距 16，读实际 rect 自适应）
+   * 画面比例交给 B 站播放器自己处理（video 的 object-fit: contain 会 letterbox），
+   * **不动 video 尺寸**，所以 16:9 内容不变形。
+   *
+   * 与宽屏（wide）的分工：wide 只扩宽（保持下面 16:9 反算的原行为），webfull 才铺满整窗。
+   *
+   * 恢复：本分支是唯一写 #mirror-vdcon 行内高度的地方（右列 display:none 时容器仍需拉高，
+   * 否则播放器底部会被 overflow: hidden 裁掉）。离开本分支时由 resetForcedMirrorHeight() 交还。
+   */
+  if (webfullLayout) {
+    // 从窄屏上下分区切过来时 `bewly-video-narrow` 会残留在 <html> 上，命中的窄屏段
+    // 会把 grid 改成「两行 + 左列 height:auto」，与本分支的满高播放器打架。
+    // 真回到窄屏时，上面的窄屏分支下一拍会重新把类加回来。
+    document.documentElement.classList.remove(NARROW_CLASS)
+    const fullWidth = Math.max(0, totalWidth)
+    // 顶边用实测 rect.top：去掉 Bewly 顶栏时它是 0，有顶栏时是 64 + 16 的容器上边距，
+    // 两种情况都能铺到视口底部，不会留下一条背景色。
+    const fullHeight = Math.max(MIN_DOCK_PLAYER_HEIGHT, Math.round(window.innerHeight - topOffset))
+
+    setVar(TOP_VAR, `${topOffset}px`)
+    setVar(INFO_VAR, `${INFO_BAR_HEIGHT}px`)
+    setVar(GAP_VAR, `${DOCK_GAP}px`)
+    setVar(DETAILS_VAR, `${DETAILS_HEIGHT}px`)
+    setVar(DOCK_H_VAR, `${fullHeight}px`)
+    // 右列在网页全屏下是 display: none，评论列高度只写一个同值兜底（分隔条已隐藏）
+    setVar(COLUMN_H_VAR, `${fullHeight}px`)
+    setVar(PLAYER_W_VAR, `${fullWidth}px`)
+    setVar(PLAYER_VAR, `${fullHeight}px`)
+    setVar(RAIL_VAR, '0px')
+    // 窄屏上下分区刚写过评论列高度时一并清掉，避免退出后残留一个用不到的变量
+    setVar(NARROW_COMMENT_VAR, '')
+    setVar(SPLIT_LEFT_VAR, `${contentLeft + fullWidth}px`)
+    setVar(CONTENT_LEFT_VAR, `${contentLeft}px`)
+    setVar(CONTENT_WIDTH_VAR, `${fullWidth}px`)
+    // 轨道已隐藏（recommendRail 直接撤掉渲染），宽度只跟随播放器
+    setVar('--bvp-rail-left', `${contentLeft}px`)
+    setVar('--bvp-rail-w', `${fullWidth}px`)
+
+    // 容器高度：右列隐藏后必须自己铺到视口底部，否则播放器底部会被 overflow: hidden 裁掉
+    mirror.style.setProperty('height', `${fullHeight}px`, 'important')
+    mirror.style.setProperty('max-height', 'none', 'important')
+    forcedMirrorHeight = `${fullHeight}px`
+
+    if (playerWrap.style.height !== `${fullHeight}px`)
+      playerWrap.style.height = `${fullHeight}px`
+
+    const webfullMetrics = `webfull=1;player=${fullHeight}x${fullWidth};top=${topOffset};mode=${mode}`
+    if (document.documentElement.getAttribute('data-bewly-fixed-metrics') !== webfullMetrics)
+      document.documentElement.setAttribute('data-bewly-fixed-metrics', webfullMetrics)
+    return
+  }
 
   let railSpace = 0
   let width = 0
@@ -558,6 +666,8 @@ function applyLayout(mirror: HTMLElement, playerWrap: HTMLElement): void {
 
 /** 清掉固定布局留下的全部痕迹（类 / CSS 变量 / 播放器行内高度） */
 export function clearFixedLayout(): void {
+  // 第 164 轮：先把网页全屏分支接管的 mirror 行内高度交还，再清变量
+  resetForcedMirrorHeight()
   document.documentElement.removeAttribute('data-bewly-fixed-metrics')
   document.documentElement.classList.remove(FIXED_LAYOUT_CLASS)
   for (const name of [

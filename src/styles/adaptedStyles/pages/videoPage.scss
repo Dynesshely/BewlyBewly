@@ -5674,3 +5674,74 @@ html.bewly-comment-drawn .bcd-danmaku__search-input::-webkit-search-decoration {
   -webkit-line-clamp: unset;
   line-clamp: unset;
 }
+
+/* ===== 分隔条（第 164 轮） =====
+   用户要求：
+   1) 默认**完全不可见**（透明命中区），只有 hover / 聚焦 / 拖拽时才浮现一条细线；
+   2) 去掉 hover 时的三个点把手（JS 侧已不创建 .bvp-splitter__handle）；
+   3) 分隔条改为**全高**（上下留 margin），不再与 dock 等高。 */
+html.bewly-design.videoPage #bewly-video-splitter {
+  top: calc(var(--bvp-fixed-top, 64px) + 8px) !important;
+  height: calc(var(--bvp-fixed-column-height, var(--bvp-fixed-dock-height, 480px)) - 16px) !important;
+  align-items: stretch;
+}
+
+/* 静态态：线不可见（不是「很淡」，而是完全不画） */
+html.bewly-design.videoPage #bewly-video-splitter::before {
+  top: 6px;
+  bottom: 6px;
+  background: transparent !important;
+}
+
+/* hover / 聚焦 / 拖拽：浮现一条 2px 的淡色线 */
+html.bewly-design.videoPage #bewly-video-splitter:hover::before,
+html.bewly-design.videoPage #bewly-video-splitter:focus-visible::before {
+  background: color-mix(in oklab, var(--bew-theme-color, var(--bew-bili-blue, #00a1d6)) 45%, transparent) !important;
+}
+
+html.bewly-design.videoPage #bewly-video-splitter[data-dragging]::before {
+  background: var(--bew-theme-color, var(--bew-bili-blue, #00a1d6)) !important;
+}
+
+/* 已移除的把手：保留兜底，万一旧 DOM 残留也不显示 */
+html.bewly-design.videoPage #bewly-video-splitter .bvp-splitter__handle {
+  display: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html.bewly-design.videoPage #bewly-video-splitter,
+  html.bewly-design.videoPage #bewly-video-splitter::before {
+    transition: none;
+  }
+}
+
+/* ===== 窗口内全屏（第 164 轮） =====
+   回归：网页全屏（data-screen=web/full 或 body.webscreen-fix）与宽屏（wide）此前共用
+   第 37 轮的合并规则，加上 fixedLayout 只按 16:9 反算，导致「窗口内全屏」只是一条更宽的播放器。
+   现在几何完全由 fixedLayout.ts 的 webfull 分支给出：
+     宽度 = 内容宽（视口宽 − #mirror-vdcon 左右 padding）
+     高度 = 视口高 − 容器顶边（Bewly 顶栏存在时即 64 + 16 的容器上边距）
+   本段只做「不残留、不露出被裁的内容」这两件事，尺寸一律不吃硬编码：
+   1. 播放器在满宽时不再居中（居中在 100% 宽下无意义，只为消除亚像素偏移）；
+   2. 播放器下方的信息栏 / 工具栏 / 标签行被 100% 高的播放器顶出容器，用 visibility 收掉，
+      避免退出/进入的过渡帧里在窗口底边露出半截文字。用 visibility 而非 display，
+      是因为 B 站状态机会读这些节点的布局（display:none 可能让它的暂停/弹幕状态错乱）。
+   wide 不命中本段，保持第 37 轮「只扩宽」的原行为。 */
+/* 只在「非窄屏」命中：窄屏（<1280 / <700）走上下分区，评论区在播放器下方，
+   此时左列信息栏 / 工具栏仍要可见，不能被本段收掉。 */
+html.bewly-design.videoPage.bewly-player-webfull:not(.bewly-video-narrow) {
+  #playerWrap {
+    margin-inline: 0 !important;
+    align-self: stretch;
+  }
+
+  /* 被满高播放器顶出容器的原生块：不可见，但仍占布局（不干扰 B 站状态机） */
+  .left-container > #bewly-info-bar,
+  .left-container > #viewbox_report,
+  .left-container > #arc_toolbar_report,
+  .left-container > #v_desc,
+  .left-container > .video-desc-container,
+  .left-container > .video-tag-container {
+    visibility: hidden !important;
+  }
+}

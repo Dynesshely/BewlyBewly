@@ -204,16 +204,8 @@ export function setupSplitter(): () => void {
   el.setAttribute('aria-valuemax', String(Math.round(MAX_SPLIT_RATIO * 100)))
   el.setAttribute('title', '双击重置宽度比例')
 
-  // 把手：3 个竖点，hover / 拖拽时显示（样式在 pages/videoPage.scss 第 51 轮段）
-  const handle = document.createElement('div')
-  handle.className = 'bvp-splitter__handle'
-  handle.setAttribute('aria-hidden', 'true')
-  for (let i = 0; i < 3; i++) {
-    const dot = document.createElement('span')
-    dot.className = 'bvp-splitter__dot'
-    handle.appendChild(dot)
-  }
-  el.appendChild(handle)
+  // 第 164 轮：去掉三个点的把手（用户要求），只保留 hover 时浮现的一条细线；
+  // 分隔条默认完全不可见（见 videoPage.scss 末尾「窗口内全屏/分隔条」段）。
 
   el.addEventListener('pointerdown', onPointerDown)
   el.addEventListener('pointermove', onPointerMove)

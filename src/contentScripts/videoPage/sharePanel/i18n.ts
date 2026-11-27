@@ -9,6 +9,8 @@ import { getModuleMessages, resolveModuleLocale } from '~/utils/moduleI18n'
 export interface SharePanelMessages {
   title: string
   linkLabel: string
+  /** 「复制带标题的链接」字段名（格式 `【标题】链接`） */
+  titleLinkLabel: string
   embedLabel: string
   copy: string
   copied: string
@@ -24,6 +26,7 @@ export interface SharePanelMessages {
 const CMN_CN: SharePanelMessages = {
   title: '分享',
   linkLabel: '视频链接',
+  titleLinkLabel: '带标题的链接',
   embedLabel: '嵌入代码',
   copy: '复制',
   copied: '已复制',
@@ -39,6 +42,7 @@ const CMN_CN: SharePanelMessages = {
 const CMN_TW: SharePanelMessages = {
   title: '分享',
   linkLabel: '影片連結',
+  titleLinkLabel: '帶標題的連結',
   embedLabel: '嵌入程式碼',
   copy: '複製',
   copied: '已複製',
@@ -54,6 +58,7 @@ const CMN_TW: SharePanelMessages = {
 const JYUT: SharePanelMessages = {
   title: '分享',
   linkLabel: '條片連結',
+  titleLinkLabel: '連標題嘅連結',
   embedLabel: '嵌入代碼',
   copy: '複製',
   copied: '複製咗',
@@ -69,6 +74,7 @@ const JYUT: SharePanelMessages = {
 const EN: SharePanelMessages = {
   title: 'Share',
   linkLabel: 'Video link',
+  titleLinkLabel: 'Link with title',
   embedLabel: 'Embed code',
   copy: 'Copy',
   copied: 'Copied',

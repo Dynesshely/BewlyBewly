@@ -13,9 +13,10 @@ const NATIVE_DESC_SELECTORS = ['.basic-desc-info', '.desc-info']
 let bridgedDesc = ''
 let bridgeListening = false
 let lastSignature = ''
-/** 默认展开：简介直接全文显示（超长内部滚动） */
-let expanded = true
-
+/**
+ * 第 165 轮：简介不再有「展开 / 收起」状态 —— 恒定单行 + hover 浮层全文。
+ * 旧的 `expanded` 变量已删除（保留声明会被 lint 判成未使用）。
+ */
 const hiddenNatives = new Map<HTMLElement, string>()
 
 function onBridgeData(event: Event): void {
@@ -92,7 +93,7 @@ function renderDesc(host: HTMLElement, desc: string): void {
     box.id = DESC_ID
     host.insertBefore(box, host.firstChild)
   }
-  const signature = `${desc}|${expanded ? 1 : 0}`
+  const signature = desc
   if (signature === lastSignature) {
     hideNatives(host)
     return
@@ -100,35 +101,49 @@ function renderDesc(host: HTMLElement, desc: string): void {
   lastSignature = signature
   box.textContent = ''
 
-  // 第 163 轮：默认**展开显示全文**（用户反馈有足够空间），超长时块内垂直滚动；
-  // 「收起」只是把内容折回两行，方便临时让位。
+  /**
+   * 第 165 轮：简介改成**单行压缩 + hover 浮层显示全文**。
+   *
+   * 为什么不再默认展开：简介展开后会把「详情 dock」撑高，dock 是固定高度预算的一部分，
+   * 播放器宽度又由 `播放器高度 × 16/9` 反算 —— 简介一长，播放器就被压矮、直接导致
+   * **拖动分隔条向右扩评论区时被卡住**（用户反馈）。所以简介占位恒定 1 行，内容走浮层。
+   */
   const text = document.createElement('div')
-  text.className = `bvp-desc__text${expanded ? ' is-expanded' : ''}`
+  text.className = 'bvp-desc__text'
   // 保留换行（简介里常用换行分段）
   text.textContent = desc
+  text.tabIndex = 0
+  text.setAttribute('aria-label', desc)
   box.appendChild(text)
 
-  const toggle = document.createElement('button')
-  toggle.type = 'button'
-  toggle.className = 'bvp-desc__toggle'
-  toggle.textContent = expanded ? '收起简介' : '展开全文'
-  toggle.addEventListener('click', (event) => {
-    event.stopPropagation()
-    expanded = !expanded
-    lastSignature = ''
-    syncDescPanel()
-  })
-  box.appendChild(toggle)
+  // 浮层：hover / focus / 点击都显示，位置由 CSS 决定（固定详情区上方）
+  const pop = document.createElement('div')
+  pop.className = 'bvp-desc__pop'
+  pop.setAttribute('role', 'tooltip')
+  pop.textContent = desc
+  box.appendChild(pop)
 
-  // 文案确实短到不溢出时，隐藏切换按钮（默认展开，避免出现无意义的「收起」）
-  requestAnimationFrame(() => {
-    if (!toggle.isConnected || toggle.dataset.checked === '1')
-      return
-    toggle.dataset.checked = '1'
-    const overflowing = text.scrollHeight > text.clientHeight + 4
-    toggle.hidden = !overflowing && text.scrollHeight < 60
-    if (expanded && !overflowing)
-      expanded = true
+  // 浮层用 position: fixed 才能跳出详情区的 overflow 裁剪，所以要自己算位置：
+  // 贴在简介行**上方**（空间不足翻到下方），水平与简介行左缘对齐。
+  const place = (): void => {
+    const r = text.getBoundingClientRect()
+    const popH = Math.min(pop.scrollHeight || 160, Math.round(window.innerHeight * 0.46))
+    const gap = 8
+    const above = r.top - popH - gap >= 8
+    const top = above
+      ? r.top - popH - gap
+      : r.bottom + gap
+    pop.style.top = `${Math.round(Math.max(8, Math.min(top, window.innerHeight - popH - 8)))}px`
+    const width = Math.min(680, Math.round(window.innerWidth * 0.6))
+    const left = Math.min(Math.max(8, r.left), window.innerWidth - width - 8)
+    pop.style.left = `${Math.round(left)}px`
+  }
+  text.addEventListener('pointerenter', place)
+  text.addEventListener('focus', place)
+  // 点击也能看（触屏 / 键盘用户）
+  text.addEventListener('click', () => {
+    place()
+    pop.classList.toggle('is-pinned')
   })
 
   hideNatives(host)
@@ -175,5 +190,4 @@ export function teardownDescPanel(): void {
   stopBridge()
   resetDescPanel()
   bridgedDesc = ''
-  expanded = false
 }

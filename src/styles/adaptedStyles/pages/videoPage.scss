@@ -5745,3 +5745,85 @@ html.bewly-design.videoPage.bewly-player-webfull:not(.bewly-video-narrow) {
     visibility: hidden !important;
   }
 }
+
+/* ===== 简介单行 + hover 浮层（第 165 轮） =====
+   用户反馈：简介展开后把详情 dock 撑高，播放器宽度（由高度 ×16/9 反算）被压小，
+   向右拖分隔条扩评论区时被卡住。
+   现在简介恒定 1 行（占位不变），完整内容在 hover / focus 时用浮层显示。 */
+.bewly-design.videoPage #bewly-desc {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+}
+
+.bewly-design.videoPage #bewly-desc .bvp-desc__text {
+  display: block;
+  max-height: 20px;
+  overflow: hidden;
+  font-size: 12.5px;
+  line-height: 20px;
+  color: var(--bew-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+  background: none;
+}
+
+/* 浮层：默认隐藏，hover / 键盘聚焦 / 点击后显示 */
+.bewly-design.videoPage #bewly-desc .bvp-desc__pop {
+  position: fixed;
+  z-index: 2147482000;
+  box-sizing: border-box;
+  width: min(680px, 60vw);
+  max-height: 46vh;
+  padding: 10px 12px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--bew-text-1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  visibility: hidden;
+  background: var(--bew-elevated-solid, var(--bew-elevated, #fff));
+  border: 1px solid var(--bew-border-color);
+  border-radius: 10px;
+  box-shadow: var(--bew-shadow-3, 0 8px 24px rgb(0 0 0 / 18%));
+  opacity: 0;
+  transition: opacity var(--bvp-dur-fast, 120ms) ease;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.bewly-design.videoPage #bewly-desc:hover .bvp-desc__pop,
+.bewly-design.videoPage #bewly-desc .bvp-desc__text:focus-visible + .bvp-desc__pop {
+  visibility: visible;
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bewly-design.videoPage #bewly-desc .bvp-desc__pop {
+    transition: none;
+  }
+}
+
+/* 点击固定（触屏 / 键盘）：不需要 hover 也显示 */
+.bewly-design.videoPage #bewly-desc .bvp-desc__pop.is-pinned {
+  visibility: visible;
+  opacity: 1;
+}
+
+/* 第 165 轮（补）：`#v_desc` 里除了简介还有 B 站的「字幕制作者」列表（.subtitle-maker-list），
+   那是简介行之外的整块内容——我们只让简介占一行，这些附属块必须隐藏，
+   否则详情 dock 仍被撑高，播放器宽度（由高度 ×16/9 反算）涨不上去，
+   向右拖分隔条扩评论区时依然会被卡住。 */
+.bewly-design.videoPage #v_desc:has(#bewly-desc) > :not(#bewly-desc) {
+  display: none !important;
+}
+
+.bewly-design.videoPage #v_desc:has(#bewly-desc) {
+  max-height: none !important;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+}

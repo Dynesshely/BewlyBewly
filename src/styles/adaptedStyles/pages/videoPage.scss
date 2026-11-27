@@ -982,8 +982,17 @@
    颜色全部 --bew-* 变量；暗色 / 高对比度 / forced-colors / reduced-motion 全覆盖。 */
 .bewly-design.videoPage {
   /* 简介原行隐藏（保留 DOM，B 站的状态机还要用） */
+  /* 第 163 轮：简介改自绘全文后不再需要原生那行；保持隐藏（B 站状态机还要用 DOM）。
+     我们的 #bewly-desc 由 descPanel.ts 插进 #v_desc 内部 —— 这里用 :has 兜底：
+     只要 #v_desc 里有自绘块，就让它显示并撑开内容。 */
   #v_desc {
     display: none !important;
+  }
+
+  #v_desc:has(#bewly-desc) {
+    display: block !important;
+    max-height: none !important;
+    overflow: visible !important;
   }
 
   /* 工具栏里的「简介」按钮：与原生工具栏按钮同高同风格，靠右排在分享按钮之后 */
@@ -5610,4 +5619,58 @@ html.bewly-comment-drawn .video-pod-above-modules:has(#danmukuBox) {
 html.bewly-comment-drawn .bcd-danmaku__search-input::-webkit-search-cancel-button,
 html.bewly-comment-drawn .bcd-danmaku__search-input::-webkit-search-decoration {
   appearance: none;
+}
+
+/* ===== 信息栏间距 + 简介全文（第 163 轮） =====
+   1) 标题离播放器再远一点：信息栏顶部留白 + 标题行高；
+   2) 简介默认展开全文，超长在块内垂直滚动（不再两行截断）。 */
+#bewly-info-bar {
+  padding-top: 14px;
+  gap: var(--bvp-space-2, 8px);
+}
+
+.bvp-info__title {
+  margin-top: 2px;
+}
+
+.bvp-desc__text {
+  /* 默认两行（收起态）；is-expanded 时整段显示并内部滚动 */
+  max-height: none;
+}
+
+.bvp-desc__text.is-expanded {
+  /* 高度自适应内容，但封顶在「详情区预算」以内：再多就内部滚动，避免撑高 dock 让播放器跳动 */
+  max-height: var(--bvp-desc-max-height, 168px);
+  padding-right: 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--bew-fill-3) transparent;
+}
+
+.bvp-desc__toggle[hidden] {
+  display: none;
+}
+
+/* ===== 第 163 轮：标题离播放器更远 + 简介默认全文 =====
+   信息栏（#viewbox_report / #bewly-info-bar）顶部再多留 14px；
+   #v_desc 原行保持隐藏（B 站状态机要用），我们的 #bewly-desc 已挂在信息栏里，
+   所以这里只调整我们自己的简介块。 */
+.bewly-design.videoPage #bewly-info-bar {
+  padding-top: 14px !important;
+}
+
+.bewly-design.videoPage .bvp-info__title {
+  padding-top: 4px !important;
+  line-height: 1.45;
+}
+
+/* 简介全文：默认展开，超长内部滚动（不再两行截断） */
+.bewly-design.videoPage #bewly-desc .bvp-desc__text {
+  display: block;
+  max-height: var(--bvp-desc-max-height, 168px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
 }

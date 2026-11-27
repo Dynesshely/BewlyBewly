@@ -150,7 +150,8 @@ async function requestRaw<T>(url: string): Promise<RawPayload<T>> {
       throw error
     if ((error as Error)?.name === 'AbortError')
       throw new CommentApiError('请求超时，请稍后重试')
-    throw new CommentApiError((error as Error)?.message || '网络请求失败')
+    // 浏览器原文是英文（TypeError: Failed to fetch），不往 UI 透传
+    throw new CommentApiError('网络请求失败，请稍后重试')
   }
   finally {
     window.clearTimeout(timer)
@@ -457,6 +458,129 @@ export async function addComment(aid: number, message: string): Promise<{ ok: bo
   }
   catch (error) {
     return { ok: false, rpid: '', message: (error as Error)?.message || '发表失败' }
+  }
+  finally {
+    window.clearTimeout(timer)
+  }
+}
+
+// ============================ 点赞（第 163 轮） ============================
+
+/**
+ * 点赞 / 取消点赞（`POST /x/v2/reply/action`）。
+ *
+ * # 真机实测（2026-11-27，CDP 9333，登录态 mid=1961641805，BV1GJ411x7h7 / aid=80433022）
+ *
+ * | 场景 | 结果 |
+ * |---|---|
+ * | 未赞 → `action=1`（带真实 csrf） | `code 0`，`data: { suc_pic: '', suc_toast: '', is_folded_reply: false }`；接口回读 `like +1`、`action: 1` |
+ * | 已赞 → `action=0` | `code 0`；接口回读 `action: 0`（实测 `like` 回读到 +1，服务端计数异步，不能拿它校验） |
+ * | 未赞 → `action=0`（幂等） | `code 0`，状态不变 |
+ * | 已赞 → 再 `action=1`（幂等） | `code 0`，状态不变（**不重复计数**） |
+ * | 缺 csrf / 假 csrf | `code -111`「CSRF 校验失败」 |
+ * | 不带 cookie | `code -101`「账号未登录」 |
+ * | 不存在的 rpid（带真实 csrf） | `code 0`（服务端不报错，谨慎：不要把 rpid 当校验手段） |
+ *
+ * 请求体：`oid=<aid>&type=1&rpid=<rpid>&action=1|0&csrf=<cookie bili_jct>`（与旧实现
+ * `videoPage/commentList.ts` 第 509~539 行一致）。
+ *
+ * # 为什么不走 `waitForSlot` 闸门
+ *
+ * 900ms 的串行闸门是给「列表翻页」防 -352 的；点赞是用户主动点击、天然有间隔，
+ * 再排 900ms 会让「点一下要等一秒」非常明显，也会让失败回滚慢半拍。
+ * 这里只保留超时控制，风控交给失败文案（-352 → 提示稍后再试）。
+ */
+export interface LikeActionResult {
+  ok: boolean
+  /** 失败时的可读文案（已按 code 分类） */
+  message: string
+  /** 接口原始 code：成功 0；网络 / 解析失败为 -1 */
+  code: number
+}
+
+/** 是否已有登录态（content script 与页面同源，非 httpOnly 的 DedeUserID 可读） */
+export function isCommentLoggedIn(): boolean {
+  return Boolean(readCookie('DedeUserID'))
+}
+
+/** 点赞失败的文案（与旧实现的 errorTip 同口径，措辞按评论场景调整） */
+export function likeErrorTip(code: number, message?: string): string {
+  if (code === -101)
+    return '请先登录'
+  if (code === -111)
+    return '登录状态异常，请刷新页面后重试'
+  if (code === -352)
+    return '操作太频繁，请稍后再试'
+  if (code === -400)
+    return '请求参数有误'
+  return message
+    ? `操作失败：${message}`
+    : `操作失败（code ${code}）`
+}
+
+/**
+ * 点赞 / 取消点赞。
+ *
+ * 调用方负责**乐观更新**（先改 UI 再调这里），失败时用返回值回滚并 toast。
+ * 未登录 / 无 csrf 时**不发请求**，直接返回失败（符合「未登录点击只提示」的要求）。
+ */
+export async function toggleCommentLike(aid: number, rpid: string, like: boolean): Promise<LikeActionResult> {
+  if (!aid || !rpid)
+    return { ok: false, message: '缺少 aid / rpid，无法点赞', code: -1 }
+  const csrf = readCookie('bili_jct')
+  if (!isCommentLoggedIn() || !csrf) {
+    return {
+      ok: false,
+      message: isCommentLoggedIn()
+        ? '登录状态异常，请刷新页面后重试'
+        : '请先登录',
+      code: -101,
+    }
+  }
+
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
+  try {
+    const body = new URLSearchParams({
+      oid: String(aid),
+      type: '1',
+      rpid,
+      action: like ? '1' : '0',
+      csrf,
+    })
+    const response = await fetch(`${API_ORIGIN}/x/v2/reply/action`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+      body: body.toString(),
+      signal: controller.signal,
+    })
+    if (!response.ok)
+      return { ok: false, message: `操作失败（HTTP ${response.status}）`, code: response.status }
+    const payload = await response.json() as { code?: number, message?: string }
+    const code = typeof payload?.code === 'number'
+      ? payload.code
+      : -1
+    if (code !== 0) {
+      return {
+        ok: false,
+        message: likeErrorTip(code, payload?.message),
+        code,
+      }
+    }
+    return { ok: true, message: '', code: 0 }
+  }
+  catch (error) {
+    // 浏览器抛的 TypeError('Failed to fetch') / 'NetworkError' 是英文且随浏览器语言变化，
+    // 不直接透传给用户（评论区其它报错同样统一成中文短句）。
+    const aborted = (error as Error)?.name === 'AbortError'
+    return {
+      ok: false,
+      message: aborted
+        ? '操作超时，请稍后重试'
+        : '网络异常，点赞失败，请稍后重试',
+      code: -1,
+    }
   }
   finally {
     window.clearTimeout(timer)

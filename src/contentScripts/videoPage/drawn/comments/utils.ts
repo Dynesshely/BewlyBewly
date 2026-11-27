@@ -183,7 +183,9 @@ export function normalizeComment(raw: Record<string, any>, ownerMid: string): Co
     pictures,
     ctime: num(raw?.ctime),
     like: num(raw?.like),
-    liked: num(raw?.action) > 0,
+    // 第 163 轮：已赞状态优先看 action（旧字段，0/1），其次看 liked（新字段，布尔）；
+    // 真机 2026-11-27 实测第一条评论 action=0 / like=780470，点赞后回读 action=1。
+    liked: num(raw?.action) > 0 || raw?.liked === true,
     rcount: num(raw?.rcount),
     location: str(control.location),
     isTop: Boolean(control.is_up_top ?? raw?.top),

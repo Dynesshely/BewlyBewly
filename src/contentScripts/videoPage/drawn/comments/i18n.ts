@@ -91,6 +91,24 @@ export interface CommentDrawnMessages {
   collapseReplies: string
   repliesLoading: string
   repliesLoadMore: string
+  // 点赞（第 163 轮）
+  /** 未赞时的按钮文字 / 无障碍名称 */
+  likeAdd: string
+  /** 已赞时的按钮文字 / 无障碍名称 */
+  likeRemove: string
+  /** 点赞按钮的 title：`{action}` 是「点赞」/「取消点赞」，`{count}` 是数字文案 */
+  likeTitleWithCount: string
+  /** 未登录时的操作提示 */
+  loginRequired: string
+  // 楼中楼二级页（第 163 轮）
+  /** 二级页顶部返回按钮 */
+  backToComments: string
+  /** 二级页标题：`{name}` 是楼主昵称 */
+  subpageTitle: string
+  /** 二级页无回复 */
+  subpageEmpty: string
+  /** 二级页加载失败（`{message}` 是接口原因） */
+  subpageFailed: string
   /** 只看 UP 主（自绘 tab 旁的开关） */
   onlyUp: string
   onlyUpOn: string
@@ -153,6 +171,14 @@ const CMN_CN: CommentDrawnMessages = {
   collapseReplies: '收起回复',
   repliesLoading: '加载回复中…',
   repliesLoadMore: '加载更多回复',
+  likeAdd: '点赞',
+  likeRemove: '取消点赞',
+  likeTitleWithCount: '{action}（{count}）',
+  loginRequired: '请先登录',
+  backToComments: '← 返回评论列表',
+  subpageTitle: '回复 @{name}',
+  subpageEmpty: '这一楼还没有回复',
+  subpageFailed: '回复加载失败：{message}',
   onlyUp: '只看 UP 主',
   onlyUpOn: '只看 UP 主评论',
   onlyUpOff: '显示全部评论',
@@ -216,6 +242,14 @@ const CMN_TW: CommentDrawnMessages = {
   collapseReplies: '收起回覆',
   repliesLoading: '載入回覆中…',
   repliesLoadMore: '載入更多回覆',
+  likeAdd: '按讚',
+  likeRemove: '取消按讚',
+  likeTitleWithCount: '{action}（{count}）',
+  loginRequired: '請先登入',
+  backToComments: '← 返回留言列表',
+  subpageTitle: '回覆 @{name}',
+  subpageEmpty: '這一樓還沒有回覆',
+  subpageFailed: '回覆載入失敗：{message}',
   onlyUp: '只看 UP 主',
   onlyUpOn: '只看 UP 主留言',
   onlyUpOff: '顯示全部留言',
@@ -276,6 +310,14 @@ const JYUT: CommentDrawnMessages = {
   collapseReplies: '收埋回覆',
   repliesLoading: '載入緊回覆…',
   repliesLoadMore: '載入多啲回覆',
+  likeAdd: '畀個讚',
+  likeRemove: '收返個讚',
+  likeTitleWithCount: '{action}（{count}）',
+  loginRequired: '請先登入',
+  backToComments: '← 返去留言列表',
+  subpageTitle: '回覆 @{name}',
+  subpageEmpty: '呢一樓仲未有回覆',
+  subpageFailed: '回覆載入失敗：{message}',
   onlyUp: '淨係睇 UP 主',
   onlyUpOn: '淨係顯示 UP 主留言',
   onlyUpOff: '顯示晒所有留言',
@@ -339,6 +381,14 @@ const EN: CommentDrawnMessages = {
   collapseReplies: 'Hide replies',
   repliesLoading: 'Loading replies…',
   repliesLoadMore: 'Load more replies',
+  likeAdd: 'Like',
+  likeRemove: 'Unlike',
+  likeTitleWithCount: '{action} ({count})',
+  loginRequired: 'Please sign in first',
+  backToComments: '← Back to comments',
+  subpageTitle: 'Replies to @{name}',
+  subpageEmpty: 'No replies in this thread yet',
+  subpageFailed: 'Failed to load replies: {message}',
   onlyUp: 'Uploader only',
   onlyUpOn: 'Showing uploader comments only',
   onlyUpOff: 'Showing all comments',

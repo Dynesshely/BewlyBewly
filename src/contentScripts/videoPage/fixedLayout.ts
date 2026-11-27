@@ -97,6 +97,14 @@ const NARROW_COMMENT_VAR = '--bvp-fixed-narrow-comment-height'
  * 页面级 CSS 的 `#viewbox_report` 高度与它联动。
  */
 export const INFO_BAR_HEIGHT = 70
+/**
+ * 第 163 轮：标题离播放器更远一点（用户反馈 top margin 太小）。
+ *
+ * 只加在信息栏自身的 padding 上，不改 INFO_BAR_HEIGHT —— 后者是 left 列的高度预算，
+ * 改了会连带压矮播放器。这里额外让出 14px，从「详情 dock」里匀（简介改默认展开后
+ * 本来就是内部滚动，不占额外预算）。
+ */
+export const INFO_BAR_TOP_GAP = 14
 /** 三个 dock 之间统一的 gutter（页面级 CSS 用同一个变量，保证分隔感一致） */
 export const DOCK_GAP = 8
 /** 播放器下方「详情 dock」的固定高度：工具栏 / 简介 / 标签压成三行，不产生内部滚动 */

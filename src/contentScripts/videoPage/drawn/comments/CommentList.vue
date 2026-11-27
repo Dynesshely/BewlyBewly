@@ -8,12 +8,29 @@
  *   - 首屏骨架 / 空态 / 错误态（可重试） / 加载更多失败的行内重试；
  *   - 「只看 UP 主」开关（筛选只作用在已加载条目上，不发额外请求）；
  *   - 底部评论输入框（原生输入框在接管后不可用，见 CommentComposer 的说明）。
+ *   - 第 163 轮：**点赞的统一状态机**（乐观更新 / 失败回滚 / 局部 toast），
+ *     以及**楼中楼二级页**（state = list | subpage，push 式进出，返回恢复 scrollTop）。
  *
  * 数据全部来自 `./fetcher`，本组件**不读原生 DOM**。
+ *
+ * # 二级页为什么放在这里（第 163 轮）
+ *
+ * 原来点「共 N 条回复」是在 CommentThread 内部内联展开（expanded=true），
+ * 热评动辄几百上千楼，一展开就把整个列表撑成几千像素、滚动条瞬间失真。
+ * 现在改成「评论面板整体切页」：CommentList 持有 `subpage` 状态与整页渲染分支，
+ * CommentThread 只负责 `emit('openReplies', item)` —— 单条评论组件保持无请求、无全局状态。
+ *
+ * # 为什么二级页隐藏输入框（而不是按根评论回复）
+ *
+ * CommentComposer 走 `addComment(aid, message)`，请求体只有 `oid/type/message/csrf`，
+ * **没有 root / parent** —— 它只能发主评论。若在二级页保留它，用户会以为自己在回复楼主、
+ * 实际却发到了主评论区（错位且无法撤回）。要支持楼内回复得同时改 addComment 的签名、
+ * 输入框的占位与状态，并新测一遍 `/x/v2/reply/add` 的 root/parent 语义；那属于另一批改动，
+ * 本轮按「隐藏 + 保留输入框在主列表」处理：返回列表后照常可以发主评论。
  */
 import type { DanmakuItem } from './danmakuList'
 import type { CommentItem, CommentSort } from './types'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import CommentComposer from './CommentComposer.vue'
 import CommentThread from './CommentThread.vue'
 import {
@@ -25,7 +42,7 @@ import {
   reloadDanmaku,
   seekPlayerTo,
 } from './danmakuList'
-import { fetchComments } from './fetcher'
+import { fetchComments, fetchReplies, isCommentLoggedIn, toggleCommentLike } from './fetcher'
 import { fillNamed, fillTemplate, useCommentDrawnI18n } from './i18n'
 import { formatCount } from './utils'
 
@@ -197,6 +214,265 @@ const danmakuSkeletonCount = 12
 
 const skeletonCount = computed(() => props.skeletonCount ?? 5)
 
+/**
+ * 无限滚动的观察器。
+ *
+ * 声明位置在二级页逻辑之前：进出二级页时要断开 / 重挂（二级页没有主列表哨兵，
+ * 不断开会在二级页滚动时误触发主列表加载更多）。
+ */
+let observer: IntersectionObserver | null = null
+
+// ========================== 楼中楼二级页（第 163 轮） ==========================
+// 状态声明放在点赞段之前：下方的 patchComment 要同时修「列表 / 二级页根评论 / 二级页楼中楼」三处。
+
+/**
+ * 评论面板的视图：一级列表 / 二级页（楼中楼）。
+ *
+ * 状态机（单向、无中间态）：
+ * ```
+ *   list --openReplies--> subpage(loading) --ok--> subpage(ready | empty)
+ *                                          --fail-> subpage(error) --retry--> subpage(loading)
+ *   subpage --back(按钮 / Esc)--> list（scrollTop 复原）
+ * ```
+ */
+const subpageRoot = ref<CommentItem | null>(null)
+const subpageItems = ref<CommentItem[]>([])
+const subpagePage = ref(0)
+const subpageHasMore = ref(false)
+const subpageLoading = ref(false)
+const subpageError = ref('')
+/** 楼中楼总条数（接口 data.page.count；拿不到时退回根评论的 rcount） */
+const subpageTotal = ref(0)
+/** 进入二级页前的列表滚动位置（返回时复原，±4px 内视为一致） */
+const listScrollTop = ref(0)
+const bodyRef = ref<HTMLElement | null>(null)
+const isSubpage = computed(() => subpageRoot.value !== null)
+
+const subpageCountText = computed(() => {
+  const count = subpageTotal.value > 0
+    ? subpageTotal.value
+    : (subpageRoot.value?.rcount ?? subpageItems.value.length)
+  return fillTemplate(t.value.repliesCount, count)
+})
+
+/** 二级页标题里的楼主昵称 */
+const subpageName = computed(() => subpageRoot.value?.uname || t.value.anonymous)
+
+/** 二级页标题：「回复 @某某」 */
+const subpageTitleText = computed(() => fillNamed(t.value.subpageTitle, { name: subpageName.value }))
+
+// ============================ 点赞（第 163 轮） ============================
+
+/**
+ * 正在请求中的 rpid 集合。
+ *
+ * 用 Set 而不是单个布尔：同一条列表里可能同时点了两条（串行闸门只挡列表接口，
+ * 点赞是并行发出的），用布尔会把第二条的禁用态误绑定到第一条。
+ */
+const likePending = ref<Set<string>>(new Set())
+/** 点赞结果的局部 toast（不用全局 showToast：那条 toast 在页面 shadow 里，评论区看不到） */
+const likeToast = ref('')
+let likeToastTimer: number | null = null
+
+function showLikeToast(message: string): void {
+  likeToast.value = message
+  if (likeToastTimer !== null)
+    window.clearTimeout(likeToastTimer)
+  likeToastTimer = window.setTimeout(() => {
+    likeToastTimer = null
+    likeToast.value = ''
+  }, 2400)
+}
+
+/** 在列表 / 二级页根评论 / 二级页楼中楼三处按 rpid 找同一条并打补丁 */
+function patchComment(rpid: string, patch: Partial<CommentItem>): void {
+  const apply = (target: CommentItem | undefined): boolean => {
+    if (!target || target.rpid !== rpid)
+      return false
+    Object.assign(target, patch)
+    return true
+  }
+  if (apply(items.value.find(entry => entry.rpid === rpid)))
+    return
+  if (apply(subpageRoot.value ?? undefined))
+    return
+  apply(subpageItems.value.find(entry => entry.rpid === rpid))
+}
+
+/**
+ * 点赞 / 取消点赞（第 163 轮）。
+ *
+ * 状态机：`idle → pending(乐观更新) → ok | failed(回滚 + toast)`。
+ *
+ * 顺序刻意写成「先判定登录 → 再乐观更新 → 再发请求」：
+ * 未登录时**不发请求也不改数字**，只弹「请先登录」。
+ * 失败回滚用的是点击前快照（`prev`），而不是「取反」——
+ * 请求期间用户可能已经点了另一条，取反会算错基准。
+ */
+async function onToggleLike(item: CommentItem): Promise<void> {
+  const rpid = item.rpid
+  if (!rpid || likePending.value.has(rpid))
+    return
+  if (!isCommentLoggedIn()) {
+    showLikeToast(t.value.loginRequired)
+    return
+  }
+  const prev = { liked: item.liked, like: item.like }
+  const nextLiked = !prev.liked
+  // 乐观更新：先让 UI 立刻响应
+  patchComment(rpid, {
+    liked: nextLiked,
+    like: Math.max(0, prev.like + (nextLiked
+      ? 1
+      : -1)),
+  })
+  const pending = new Set(likePending.value)
+  pending.add(rpid)
+  likePending.value = pending
+  try {
+    const result = await toggleCommentLike(props.aid, rpid, nextLiked)
+    if (!result.ok) {
+      // 回滚到点击前的快照
+      patchComment(rpid, prev)
+      showLikeToast(result.message)
+    }
+  }
+  finally {
+    const rest = new Set(likePending.value)
+    rest.delete(rpid)
+    likePending.value = rest
+  }
+}
+
+function currentScrollTop(): number {
+  return bodyRef.value?.scrollTop ?? 0
+}
+
+/** 列表滚动位置复原（DOM 更新后再写，否则会被旧内容高度截断） */
+async function restoreListScroll(): Promise<void> {
+  await nextTick()
+  const el = bodyRef.value
+  if (!el)
+    return
+  el.scrollTop = listScrollTop.value
+  // 图片 / 表情异步占位可能改变高度，再补一次（两次都只在返回路径上发生）
+  await nextTick()
+  el.scrollTop = listScrollTop.value
+}
+
+/** 打开二级页：记录滚动位置 → 切视图 → 拉第一页 */
+async function openReplies(item: CommentItem): Promise<void> {
+  if (!item.rpid)
+    return
+  listScrollTop.value = currentScrollTop()
+  // 二级页里没有列表哨兵：先断观察器，避免二级页滚动时误触发主列表加载更多
+  observer?.disconnect()
+  observer = null
+  subpageRoot.value = item
+  subpageItems.value = []
+  subpagePage.value = 0
+  subpageHasMore.value = false
+  subpageError.value = ''
+  subpageTotal.value = item.rcount
+  await nextTick()
+  if (bodyRef.value)
+    bodyRef.value.scrollTop = 0
+  await loadSubpage(1)
+}
+
+/** 返回列表：复原滚动位置 + 焦点回到入口按钮 */
+async function closeSubpage(): Promise<void> {
+  if (!subpageRoot.value)
+    return
+  const rpid = subpageRoot.value.rpid
+  subpageRoot.value = null
+  subpageItems.value = []
+  subpagePage.value = 0
+  subpageHasMore.value = false
+  subpageError.value = ''
+  subpageTotal.value = 0
+  await restoreListScroll()
+  // 列表哨兵在二级页期间被卸载了：重新挂观察器，否则返回后无限滚动会失效
+  if (hasMore.value)
+    connectObserver()
+  // 焦点回到刚点过的入口按钮（键盘用户返回后不丢失位置感）
+  const trigger = document.querySelector<HTMLElement>(`.bcd-thread__more[data-rpid="${rpid}"]`)
+  trigger?.focus({ preventScroll: true })
+}
+
+/**
+ * 拉一页楼中楼（`/x/v2/reply/reply`）。
+ *
+ * 失败**不清空已加载的条目**：第 2 页失败时用户仍能看到第 1 页，错误行在下面带重试。
+ */
+async function loadSubpage(nextPage: number): Promise<void> {
+  const root = subpageRoot.value
+  if (!root || subpageLoading.value || !props.aid)
+    return
+  subpageLoading.value = true
+  subpageError.value = ''
+  try {
+    const result = await fetchReplies(props.aid, root.rpid, nextPage)
+    if (result.total !== null)
+      subpageTotal.value = result.total
+    subpageItems.value = nextPage === 1
+      ? result.items
+      : [
+          ...subpageItems.value,
+          ...result.items.filter(next => !subpageItems.value.some(prev => prev.rpid === next.rpid)),
+        ]
+    subpagePage.value = nextPage
+    subpageHasMore.value = result.hasMore
+    // 调试属性：任何环境都能读（content script 的 console 用户抓不到）
+    document.documentElement.dataset.bewlyCommentSubpage
+      = `ok(root=${root.rpid},page=${nextPage},loaded=${subpageItems.value.length},total=${subpageTotal.value})`
+  }
+  catch (error) {
+    subpageError.value = fillNamed(t.value.subpageFailed, {
+      message: (error as Error)?.message || t.value.errorTitle,
+    })
+    document.documentElement.dataset.bewlyCommentSubpage = `error(root=${root.rpid},page=${nextPage})`
+  }
+  finally {
+    subpageLoading.value = false
+  }
+}
+
+function retrySubpage(): void {
+  void loadSubpage(subpagePage.value + 1 || 1)
+}
+
+function loadMoreSubpage(): void {
+  void loadSubpage(subpagePage.value + 1)
+}
+
+/**
+ * Esc 返回二级页（一级列表下不拦截，交给页面原生行为）。
+ *
+ * 挂在 window 的**捕获阶段**而不是面板容器上：返回按钮点击后焦点在按钮上、
+ * 用户也可能点了别处，容器级监听会在焦点离开面板时失效；捕获阶段还能抢在
+ * 播放页快捷键（shortcuts.ts）之前消费掉这次 Esc，避免它被当成「退出全屏」。
+ * 输入框 / 可编辑元素里的 Esc 不拦（用户可能在取消输入）。
+ */
+function onWindowKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape' || !isSubpage.value)
+    return
+  const target = event.target as HTMLElement | null
+  if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable))
+    return
+  event.preventDefault()
+  event.stopPropagation()
+  void closeSubpage()
+}
+
+function bindEsc(): void {
+  window.addEventListener('keydown', onWindowKeydown, true)
+}
+
+function unbindEsc(): void {
+  window.removeEventListener('keydown', onWindowKeydown, true)
+}
+
 /** 实际渲染的条目（只看 UP 主时过滤） */
 const visibleItems = computed(() => onlyUp.value
   ? items.value.filter(item => item.isUp)
@@ -208,7 +484,6 @@ const hasUpComment = computed(() => items.value.some(item => item.isUp))
 const totalText = computed(() => formatCount(total.value))
 
 const sentinelRef = ref<HTMLElement | null>(null)
-let observer: IntersectionObserver | null = null
 
 /** 通知挂载层同步状态 */
 function publishState(): void {
@@ -309,6 +584,7 @@ function connectObserver(): void {
 }
 
 onMounted(async () => {
+  bindEsc()
   if (!items.value.length)
     await loadPage(1)
   connectObserver()
@@ -319,13 +595,26 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  unbindEsc()
   observer?.disconnect()
   observer = null
+  if (likeToastTimer !== null) {
+    window.clearTimeout(likeToastTimer)
+    likeToastTimer = null
+  }
   // 第 158 轮：自绘弹幕缓存按 cid 键控，卸载时清掉，避免切视频后仍命中旧数据
   clearDanmakuCache()
 })
 
 watch(() => props.aid, async () => {
+  // 换视频：二级页必须回到一级列表（否则会停在别的视频的楼中楼里）
+  subpageRoot.value = null
+  subpageItems.value = []
+  subpagePage.value = 0
+  subpageHasMore.value = false
+  subpageError.value = ''
+  subpageTotal.value = 0
+  listScrollTop.value = 0
   items.value = []
   page.value = 0
   hasMore.value = true
@@ -356,11 +645,36 @@ defineExpose({
   getItems: () => items.value,
   /** 重新拉第一页（切视频后由挂载层调用） */
   reload: async () => {
+    subpageRoot.value = null
+    subpageItems.value = []
+    subpagePage.value = 0
+    subpageHasMore.value = false
+    subpageError.value = ''
+    subpageTotal.value = 0
     items.value = []
     page.value = 0
     hasMore.value = true
     failed.value = false
     await loadPage(1)
+  },
+  /** 第 163 轮：点赞与二级页的公开面（调试 / e2e 断言用） */
+  isSubpage: () => isSubpage.value,
+  getSubpageRoot: () => subpageRoot.value,
+  getSubpageItems: () => subpageItems.value,
+  openReplies: (rpid: string) => {
+    const hit = items.value.find(entry => entry.rpid === rpid)
+    if (hit)
+      void openReplies(hit)
+  },
+  closeSubpage: () => closeSubpage(),
+  toggleLike: (rpid: string) => {
+    const hit = items.value.find(entry => entry.rpid === rpid)
+      ?? subpageItems.value.find(entry => entry.rpid === rpid)
+      ?? (subpageRoot.value?.rpid === rpid
+        ? subpageRoot.value
+        : null)
+    if (hit)
+      void onToggleLike(hit)
   },
   /** 第 158 轮：弹幕面板的公开操作面（e2e / 调试 / 后续快捷键用） */
   setPanel: (next: MainPanel) => switchPanel(next),
@@ -376,8 +690,17 @@ defineExpose({
 
 <template>
   <section class="bcd-list">
-    <!-- 主面板切换：评论 / 弹幕（第 128 轮） -->
-    <div class="bcd-panel-tabs" role="tablist" :aria-label="t.total /* 借用现有文案占位 */">
+    <!--
+      主面板切换：评论 / 弹幕（第 128 轮）。
+      第 163 轮：进入楼中楼二级页时整块让位给二级页头（push 式导航，返回后原样回来）。
+      这只影响「是否显示」，切换逻辑与弹幕面板的数据 / 缓存完全没动。
+    -->
+    <div
+      v-show="!isSubpage"
+      class="bcd-panel-tabs"
+      role="tablist"
+      :aria-label="t.total /* 借用现有文案占位 */"
+    >
       <button
         type="button"
         role="tab"
@@ -402,7 +725,23 @@ defineExpose({
       </button>
     </div>
 
-    <div v-show="panel === 'comments'" class="bcd-list__toolbar">
+    <!-- 二级页顶部：返回 + 标题（第 163 轮）。排序 / 只看 UP 在二级页里没有意义，整条工具条让位 -->
+    <div v-if="isSubpage" class="bcd-subpage__head" data-comment-subpage-head>
+      <button
+        type="button"
+        class="bcd-subpage__back"
+        :title="t.backToComments"
+        :aria-label="t.backToComments"
+        data-comment-subpage-back
+        @click="closeSubpage"
+      >
+        {{ t.backToComments }}
+      </button>
+      <span class="bcd-subpage__title" :title="subpageTitleText">{{ subpageTitleText }}</span>
+      <span class="bcd-subpage__count">{{ subpageCountText }}</span>
+    </div>
+
+    <div v-show="panel === 'comments' && !isSubpage" class="bcd-list__toolbar">
       <div class="bcd-list__sort" role="tablist">
         <button
           type="button"
@@ -443,66 +782,135 @@ defineExpose({
       <span v-if="totalText" class="bcd-list__total">{{ fillTemplate(t.total, totalText) }}</span>
     </div>
 
-    <div v-show="panel === 'comments'" class="bcd-list__body">
-      <!-- 首屏骨架 -->
-      <div v-if="loading && !items.length" class="bcd-list__skeletons" aria-hidden="true">
-        <div v-for="index in skeletonCount" :key="index" class="bcd-list__skeleton">
-          <span class="bcd-list__skeleton-avatar" />
-          <span class="bcd-list__skeleton-lines">
-            <span class="bcd-list__skeleton-line is-title" />
-            <span class="bcd-list__skeleton-line" />
-            <span class="bcd-list__skeleton-line is-short" />
-          </span>
-        </div>
-      </div>
-
-      <!-- 错误态（首屏失败） -->
-      <div v-else-if="failed && !items.length" class="bcd-list__state">
-        <p class="bcd-list__state-title">
-          {{ t.errorTitle }}
-        </p>
-        <p class="bcd-list__state-text">
-          {{ errorMessage }}
-        </p>
-        <button type="button" class="bcd-list__retry" @click="retry">
-          {{ t.retry }}
-        </button>
-      </div>
-
-      <!-- 空态 -->
-      <div v-else-if="!visibleItems.length" class="bcd-list__state">
-        <p class="bcd-list__state-title">
-          {{ onlyUp ? t.emptyUpTitle : t.emptyTitle }}
-        </p>
-        <p class="bcd-list__state-text">
-          {{ onlyUp ? t.emptyUpDescription : t.emptyDescription }}
-        </p>
-      </div>
-
-      <!-- 列表 -->
-      <template v-else>
+    <div
+      v-show="panel === 'comments'"
+      ref="bodyRef"
+      class="bcd-list__body"
+      :class="{ 'is-subpage': isSubpage }"
+    >
+      <!-- ================= 二级页：某条评论的楼中楼（第 163 轮） ================= -->
+      <div v-if="subpageRoot" class="bcd-subpage" data-comment-subpage :data-rpid="subpageRoot.rpid">
+        <!-- 根评论：完整渲染（含点赞），作为这一页的「抬头」 -->
         <CommentThread
-          v-for="item in visibleItems"
-          :key="item.rpid"
-          :item="item"
+          :item="subpageRoot"
           :aid="aid"
+          hide-replies
+          :like-pending="likePending.has(subpageRoot.rpid)"
+          @toggle-like="onToggleLike"
         />
+
+        <div v-if="subpageLoading && !subpageItems.length" class="bcd-subpage__hint" data-comment-subpage-loading>
+          {{ t.repliesLoading }}
+        </div>
+
+        <div v-else-if="subpageError && !subpageItems.length" class="bcd-subpage__hint">
+          {{ subpageError }}
+          <button type="button" class="bcd-list__retry bcd-list__retry--inline" data-comment-subpage-retry @click="retrySubpage">
+            {{ t.retry }}
+          </button>
+        </div>
+
+        <div v-else-if="!subpageItems.length" class="bcd-subpage__hint" data-comment-subpage-empty>
+          {{ t.subpageEmpty }}
+        </div>
+
+        <!-- 楼中楼列表：每条也带点赞按钮 -->
+        <ul v-if="subpageItems.length" class="bcd-subpage__list">
+          <li v-for="reply in subpageItems" :key="reply.rpid" class="bcd-subpage__item">
+            <CommentThread
+              :item="reply"
+              :aid="aid"
+              hide-replies
+              :like-pending="likePending.has(reply.rpid)"
+              @toggle-like="onToggleLike"
+            />
+          </li>
+        </ul>
+
+        <p v-if="subpageError && subpageItems.length" class="bcd-list__hint">
+          {{ subpageError }}
+          <button type="button" class="bcd-list__retry bcd-list__retry--inline" @click="retrySubpage">
+            {{ t.retry }}
+          </button>
+        </p>
+        <p v-else-if="subpageLoading && subpageItems.length" class="bcd-list__hint">
+          {{ t.repliesLoading }}
+        </p>
+        <p v-else-if="subpageHasMore" class="bcd-list__hint">
+          <button type="button" class="bcd-list__retry" data-comment-subpage-more @click="loadMoreSubpage">
+            {{ t.repliesLoadMore }}
+          </button>
+        </p>
+        <p v-else-if="subpageItems.length" class="bcd-list__hint">
+          {{ t.noMore }}
+        </p>
+      </div>
+
+      <!-- ================= 一级：主评论列表（原逻辑） ================= -->
+      <template v-else>
+        <!-- 首屏骨架 -->
+        <div v-if="loading && !items.length" class="bcd-list__skeletons" aria-hidden="true">
+          <div v-for="index in skeletonCount" :key="index" class="bcd-list__skeleton">
+            <span class="bcd-list__skeleton-avatar" />
+            <span class="bcd-list__skeleton-lines">
+              <span class="bcd-list__skeleton-line is-title" />
+              <span class="bcd-list__skeleton-line" />
+              <span class="bcd-list__skeleton-line is-short" />
+            </span>
+          </div>
+        </div>
+
+        <!-- 错误态（首屏失败） -->
+        <div v-else-if="failed && !items.length" class="bcd-list__state">
+          <p class="bcd-list__state-title">
+            {{ t.errorTitle }}
+          </p>
+          <p class="bcd-list__state-text">
+            {{ errorMessage }}
+          </p>
+          <button type="button" class="bcd-list__retry" @click="retry">
+            {{ t.retry }}
+          </button>
+        </div>
+
+        <!-- 空态 -->
+        <div v-else-if="!visibleItems.length" class="bcd-list__state">
+          <p class="bcd-list__state-title">
+            {{ onlyUp ? t.emptyUpTitle : t.emptyTitle }}
+          </p>
+          <p class="bcd-list__state-text">
+            {{ onlyUp ? t.emptyUpDescription : t.emptyDescription }}
+          </p>
+        </div>
+
+        <!-- 列表 -->
+        <template v-else>
+          <CommentThread
+            v-for="item in visibleItems"
+            :key="item.rpid"
+            :item="item"
+            :aid="aid"
+            :like-pending="likePending.has(item.rpid)"
+            @toggle-like="onToggleLike"
+            @open-replies="openReplies"
+          />
+        </template>
+
+        <div ref="sentinelRef" class="bcd-list__sentinel" aria-hidden="true" />
+
+        <p v-if="loading && items.length" class="bcd-list__hint">
+          {{ t.loadingMore }}
+        </p>
+        <p v-else-if="failed && items.length" class="bcd-list__hint">
+          {{ errorMessage }}
+          <button type="button" class="bcd-list__retry bcd-list__retry--inline" @click="retry">
+            {{ t.retry }}
+          </button>
+        </p>
+        <p v-else-if="items.length && !hasMore" class="bcd-list__hint">
+          {{ t.noMore }}
+        </p>
       </template>
-
-      <div ref="sentinelRef" class="bcd-list__sentinel" aria-hidden="true" />
-
-      <p v-if="loading && items.length" class="bcd-list__hint">
-        {{ t.loadingMore }}
-      </p>
-      <p v-else-if="failed && items.length" class="bcd-list__hint">
-        {{ errorMessage }}
-        <button type="button" class="bcd-list__retry bcd-list__retry--inline" @click="retry">
-          {{ t.retry }}
-        </button>
-      </p>
-      <p v-else-if="items.length && !hasMore" class="bcd-list__hint">
-        {{ t.noMore }}
-      </p>
     </div>
 
     <!--
@@ -639,13 +1047,27 @@ defineExpose({
       </div>
     </div>
 
-    <!-- 自绘输入框：原生输入框在接管后拿不到（见 CommentComposer 顶部说明） -->
-    <CommentComposer v-show="panel === 'comments'" :aid="aid" @posted="onPosted" />
+    <!--
+      自绘输入框：原生输入框在接管后拿不到（见 CommentComposer 顶部说明）。
+      第 163 轮：二级页（楼中楼）里隐藏 —— CommentComposer 只能发主评论
+      （addComment 的请求体没有 root / parent），留在二级页会让用户误以为在回复楼主。
+    -->
+    <CommentComposer v-show="panel === 'comments' && !isSubpage" :aid="aid" @posted="onPosted" />
+    <!--
+      点赞结果的局部提示（全局 toast 在页面 shadow 里，评论区看不到）。
+      ⚠️ 不做淡入淡出：CSS transition 在页面 hidden（后台标签 / 最小化）时**不会推进**，
+      实测 opacity 会一直停在 0、toast 等于没弹（第 163 轮真机踩到）。
+      提示的可读性比 0.16s 的过渡重要，这里直接显示。
+    -->
+    <div v-if="likeToast" class="bcd-toast" role="status" aria-live="polite">
+      {{ likeToast }}
+    </div>
   </section>
 </template>
 
 <style scoped>
 .bcd-list {
+  position: relative; /* 第 163 轮：局部 toast 的定位基准 */
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
@@ -722,6 +1144,11 @@ defineExpose({
   padding: 0 12px 116px;
   overflow-y: auto;
   scrollbar-gutter: stable;
+}
+
+/* 第 163 轮：二级页里没有输入框，底部不需要 116px 的发送区留白 */
+.bcd-list__body.is-subpage {
+  padding-bottom: 16px;
 }
 
 .bcd-list__state {
@@ -1137,6 +1564,105 @@ defineExpose({
 .bcd-danmaku__retry:hover {
   color: var(--bew-text-1);
   background: var(--bew-elevated);
+}
+
+/* ===== 楼中楼二级页 + 局部 toast（第 163 轮） ===== */
+
+/* 二级页顶部：返回按钮 + 「回复 @某某」+ 条数 */
+.bcd-subpage__head {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 12px;
+  border-bottom: 1px solid color-mix(in oklab, var(--bew-fill-1) 70%, transparent);
+}
+
+.bcd-subpage__back {
+  flex: 0 0 auto;
+  padding: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%))) !important;
+  cursor: pointer;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+
+.bcd-subpage__back:hover {
+  text-decoration: underline;
+}
+
+.bcd-subpage__back:focus-visible,
+.bcd-subpage__more:focus-visible {
+  outline: 2px solid var(--bew-theme-color, hsl(195 100% 42%));
+  outline-offset: 2px;
+}
+
+.bcd-subpage__title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  color: var(--bew-text-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bcd-subpage__count {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--bew-text-3);
+}
+
+.bcd-subpage {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 二级页里的楼中楼条目：左侧一条淡竖线表明层级，不再套灰底卡片 */
+.bcd-subpage__list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 0 0 14px;
+  margin: 0;
+  list-style: none;
+  border-left: 2px solid color-mix(in oklab, var(--bew-fill-2) 85%, transparent);
+}
+
+.bcd-subpage__item {
+  min-width: 0;
+}
+
+.bcd-subpage__hint {
+  padding: 16px 0;
+  font-size: 12.5px;
+  color: var(--bew-text-3);
+  text-align: center;
+}
+
+/* 局部 toast：贴评论面板底部（不被输入框盖住） */
+.bcd-toast {
+  position: absolute;
+  bottom: 96px;
+  left: 50%;
+  z-index: 3;
+  padding: 6px 14px;
+  font-size: 12.5px;
+  color: var(--bew-text-1);
+  white-space: nowrap;
+  pointer-events: none;
+  background: var(--bew-elevated, #fff);
+  border: 1px solid var(--bew-border-color);
+  border-radius: 999px;
+  box-shadow: var(--bew-shadow-1);
+  transform: translateX(-50%);
 }
 
 .bcd-list__sentinel {

@@ -5,21 +5,44 @@
  * 结构（自上而下）：
  *   [头像 32 圆] 昵称 · Lv6 · 大会员 · UP 主徽章 · 置顶
  *                正文（pre-wrap 保留换行 / 表情图片 / 图片评论）
- *                时间 · IP 属地 · [UP 主点赞/回复标记] · 👍 点赞数
+ *                时间 · IP 属地 · [UP 主点赞/回复标记] · 👍 点赞按钮
  *                楼中楼预览（接口在主评论里自带的 2 条，不额外请求）
- *                「共 N 条回复」→ 展开后按需拉楼中楼（/x/v2/reply/reply）
+ *                「共 N 条回复」→ **打开评论区的二级页**（第 163 轮；不再内联展开）
+ *
+ * # 第 163 轮的两处改动
+ *
+ * 1. 点赞从纯文本改成真按钮：带 aria-pressed / title / disabled（请求中）。
+ *    点击只 emit('toggleLike')，**状态与请求全部由 CommentList 统一管**
+ *    （列表项与二级页的根评论是同一份数据，父级改一次两处同步）。
+ * 2. 「共 N 条回复」由内联展开改成 emit('openReplies')，由 CommentList 切二级页；
+ *    本组件不再自己请求楼中楼（fetchReplies 的调用点上移到父级）。
  */
 import type { CommentItem } from './types'
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { openImageViewer } from '../../imageViewer'
-import { fetchReplies } from './fetcher'
-import { fillTemplate, useCommentDrawnI18n } from './i18n'
+import { fillNamed, fillTemplate, useCommentDrawnI18n } from './i18n'
 import { avatarFallback, formatCommentTime, formatCount, splitMessage } from './utils'
 
 const props = defineProps<{
   item: CommentItem
-  /** 视频 aid，展开楼中楼时用它请求接口 */
+  /** 视频 aid（二级页里打开图片预览等场景保留；楼中楼请求已上移到父级） */
   aid: number
+  /** 点赞请求进行中：按钮禁用，避免连点把乐观更新叠成两次 */
+  likePending?: boolean
+  /**
+   * 隐藏楼中楼预览与「共 N 条回复」入口。
+   *
+   * 二级页里的楼中楼条目用它：它们本身是某一楼的回复，再给一个「共 N 条回复」
+   * 会把人引到不存在的下一级（接口没有任意深度的子楼分页）。
+   */
+  hideReplies?: boolean
+}>()
+
+const emit = defineEmits<{
+  /** 点击点赞按钮：父级做乐观更新 + 请求 + 失败回滚 */
+  (e: 'toggleLike', item: CommentItem): void
+  /** 点击「共 N 条回复」：父级切到二级页 */
+  (e: 'openReplies', item: CommentItem): void
 }>()
 
 const { t } = useCommentDrawnI18n()
@@ -33,23 +56,11 @@ function openPictures(index: number): void {
   })
 }
 
-/** 楼中楼展开状态 */
-const expanded = ref(false)
-const subItems = ref<CommentItem[]>([])
-const subPage = ref(0)
-const subHasMore = ref(false)
-const subLoading = ref(false)
-const subError = ref('')
-/** 楼中楼总条数（接口 data.page.count；拿不到时退回主评论的 rcount） */
-const subTotal = ref(0)
-
 /** 预览条数：接口在主评论里自带 2-3 条，只展示前 2 条（与需求一致） */
 const previewReplies = computed(() => props.item.replies.slice(0, 2))
 
 /** 「共 N 条回复」里的 N */
 const replyTotal = computed(() => {
-  if (subTotal.value > 0)
-    return subTotal.value
   if (props.item.rcount > 0)
     return props.item.rcount
   return props.item.replies.length
@@ -62,50 +73,27 @@ const likeText = computed(() => formatCount(props.item.like))
 const timeText = computed(() => formatCommentTime(props.item.ctime, t.value.time))
 const repliesLabel = computed(() => fillTemplate(t.value.repliesCount, replyTotal.value))
 
-async function loadSubPage(page: number): Promise<boolean> {
-  if (!props.aid || subLoading.value)
-    return false
-  subLoading.value = true
-  subError.value = ''
-  try {
-    const result = await fetchReplies(props.aid, props.item.rpid, page)
-    if (result.total !== null)
-      subTotal.value = result.total
-    subItems.value = page === 1
-      ? result.items
-      : [
-          ...subItems.value,
-          ...result.items.filter(next => !subItems.value.some(prev => prev.rpid === next.rpid)),
-        ]
-    subPage.value = page
-    subHasMore.value = result.hasMore
-    return true
-  }
-  catch (error) {
-    subError.value = (error as Error)?.message || t.value.errorTitle
-    return false
-  }
-  finally {
-    subLoading.value = false
-  }
-}
+/**
+ * 点赞按钮的 title / aria-label：已赞说「取消点赞」，未赞说「点赞」，并带上当前数字。
+ * 只靠 emoji 传达语义对读屏器不友好，必须给文字。
+ */
+const likeTitle = computed(() => {
+  const action = props.item.liked
+    ? t.value.likeRemove
+    : t.value.likeAdd
+  return likeText.value
+    ? fillNamed(t.value.likeTitleWithCount, { action, count: likeText.value })
+    : action
+})
 
-async function toggleExpand(): Promise<void> {
-  if (expanded.value) {
-    expanded.value = false
+function onLike(): void {
+  if (props.likePending)
     return
-  }
-  expanded.value = true
-  if (!subItems.value.length)
-    await loadSubPage(1)
+  emit('toggleLike', props.item)
 }
 
-function retryReplies(): void {
-  void loadSubPage(subPage.value + 1 || 1)
-}
-
-function loadMoreReplies(): void {
-  void loadSubPage(subPage.value + 1)
+function onOpenReplies(): void {
+  emit('openReplies', props.item)
 }
 </script>
 
@@ -169,14 +157,31 @@ function loadMoreReplies(): void {
         <span v-if="item.upLiked" class="bcd-thread__flag">{{ t.upLiked }}</span>
         <span v-if="item.upReplied" class="bcd-thread__flag">{{ t.upReplied }}</span>
         <span class="bcd-thread__spacer" />
-        <span class="bcd-thread__like">
+        <!--
+          第 163 轮：点赞从 <span> 变成真按钮。
+          - aria-pressed 表达「已赞 / 未赞」两态；
+          - title / aria-label 说明点下去会发生什么（避免只靠 emoji 传达语义）；
+          - disabled 由父级 likePending 控制，防连点叠乐观更新。
+        -->
+        <button
+          type="button"
+          class="bcd-thread__like"
+          :class="{ 'is-active': item.liked }"
+          :aria-pressed="item.liked ? 'true' : 'false'"
+          :aria-label="likeTitle"
+          :title="likeTitle"
+          :disabled="Boolean(likePending)"
+          :data-rpid="item.rpid"
+          data-bcd-like
+          @click="onLike"
+        >
           <span class="bcd-thread__like-icon" aria-hidden="true">👍</span>
-          <span v-if="likeText">{{ likeText }}</span>
-        </span>
+          <span v-if="likeText" class="bcd-thread__like-count">{{ likeText }}</span>
+        </button>
       </div>
 
-      <!-- 楼中楼预览：接口自带，不额外请求 -->
-      <ul v-if="!expanded && previewReplies.length" class="bcd-thread__replies">
+      <!-- 楼中楼预览：接口自带，不额外请求（二级页里的楼中楼条目不再显示预览） -->
+      <ul v-if="!hideReplies && previewReplies.length" class="bcd-thread__replies">
         <li v-for="reply in previewReplies" :key="reply.rpid" class="bcd-thread__reply">
           <span class="bcd-thread__reply-name">{{ reply.uname }}</span>
           <span class="bcd-thread__reply-colon">：</span>
@@ -184,37 +189,20 @@ function loadMoreReplies(): void {
         </li>
       </ul>
 
-      <ul v-if="expanded" class="bcd-thread__replies bcd-thread__replies--expanded">
-        <li v-for="reply in subItems" :key="reply.rpid" class="bcd-thread__reply">
-          <span class="bcd-thread__reply-name">{{ reply.uname }}</span>
-          <span class="bcd-thread__reply-colon">：</span>
-          <span class="bcd-thread__reply-text">{{ reply.message }}</span>
-          <span class="bcd-thread__reply-meta">{{ formatCommentTime(reply.ctime, t.time) }}</span>
-        </li>
-        <li v-if="subLoading" class="bcd-thread__reply-hint">
-          {{ t.repliesLoading }}
-        </li>
-        <li v-else-if="subError" class="bcd-thread__reply-hint">
-          {{ subError }}
-          <button type="button" class="bcd-thread__link" @click="retryReplies">
-            {{ t.retry }}
-          </button>
-        </li>
-        <li v-else-if="subHasMore" class="bcd-thread__reply-hint">
-          <button type="button" class="bcd-thread__link" @click="loadMoreReplies">
-            {{ t.repliesLoadMore }}
-          </button>
-        </li>
-      </ul>
-
+      <!--
+        第 163 轮：「共 N 条回复」不再内联展开（长楼会把整个列表撑爆），
+        改为交给 CommentList 切二级页。data-rpid 供父级记录位置 / 返回时恢复焦点。
+      -->
       <button
-        v-if="replyTotal > 0"
+        v-if="!hideReplies && replyTotal > 0"
         type="button"
         class="bcd-thread__more"
-        :aria-expanded="expanded"
-        @click="toggleExpand"
+        :data-rpid="item.rpid"
+        :title="repliesLabel"
+        data-bcd-open-replies
+        @click="onOpenReplies"
       >
-        {{ expanded ? t.collapseReplies : repliesLabel }}
+        {{ repliesLabel }}
       </button>
     </div>
   </article>
@@ -384,15 +372,66 @@ function loadMoreReplies(): void {
   flex: 1 1 auto;
 }
 
+/**
+ * 点赞按钮（第 163 轮）。
+ *
+ * B 站全局 CSS 会给 button 塞背景 / 边框（第 112 轮「共 N 条回复」被渲染成白方块
+ * 即此原因），所以这里的关键属性都带 !important。
+ * 激活态只换主题色（不加动画），prefers-reduced-motion 下连过渡也去掉。
+ */
 .bcd-thread__like {
   display: inline-flex;
   gap: 4px;
   align-items: center;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--bew-text-3) !important;
+  cursor: pointer;
+  background: transparent !important;
+  background-image: none !important;
+  border: 0 !important;
+  border-radius: 10px !important;
+  box-shadow: none !important;
+  transition:
+    color 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.bcd-thread__like:hover:not(:disabled) {
+  color: var(--bew-text-1) !important;
+  background: var(--bew-fill-1) !important;
+}
+
+/* 已赞：主题色（数字也一起变，避免只有 emoji 变色） */
+.bcd-thread__like.is-active,
+.bcd-thread__like.is-active .bcd-thread__like-count {
+  color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%))) !important;
 }
 
 .bcd-thread__like-icon {
   font-size: 12px;
   filter: grayscale(1);
+}
+
+.bcd-thread__like.is-active .bcd-thread__like-icon {
+  filter: none;
+}
+
+.bcd-thread__like-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.bcd-thread__like:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.bcd-thread__like:focus-visible,
+.bcd-thread__more:focus-visible {
+  outline: 2px solid var(--bew-theme-color, hsl(195 100% 42%));
+  outline-offset: 2px;
 }
 
 .bcd-thread__flag {
@@ -419,12 +458,6 @@ function loadMoreReplies(): void {
   border-radius: 0 8px 8px 0;
 }
 
-.bcd-thread__replies--expanded {
-  padding: 2px 0 2px 10px;
-  background: transparent;
-  border-left: 2px solid color-mix(in oklab, var(--bew-fill-2) 85%, transparent);
-}
-
 .bcd-thread__reply-name {
   color: var(--bew-text-2);
 }
@@ -439,15 +472,6 @@ function loadMoreReplies(): void {
   overflow-wrap: anywhere;
 }
 
-.bcd-thread__reply-meta {
-  margin-left: 6px;
-  color: var(--bew-text-3);
-}
-
-.bcd-thread__reply-hint {
-  color: var(--bew-text-3);
-}
-
 /**
  * 「共 N 条回复」/ 链接按钮。
  *
@@ -455,7 +479,6 @@ function loadMoreReplies(): void {
  * `background: none; border: 0` 覆盖掉，用户截图里「共 419 条回复」渲染成
  * 一块白色实心方块。这三个属性加 !important 压回去（只影响本组件的这两个类）。
  */
-.bcd-thread__link,
 .bcd-thread__more {
   align-self: flex-start;
   padding: 0 !important;
@@ -472,8 +495,14 @@ function loadMoreReplies(): void {
   outline: none;
 }
 
-.bcd-thread__more:hover,
-.bcd-thread__link:hover {
+.bcd-thread__more:hover {
   text-decoration: underline;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bcd-thread,
+  .bcd-thread__like {
+    transition: none;
+  }
 }
 </style>

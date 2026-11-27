@@ -44,7 +44,13 @@ export interface CommentItem {
   ctime: number
   /** 点赞数 */
   like: number
-  /** 当前登录用户是否已赞（接口 action > 0） */
+  /**
+   * 当前登录用户是否已赞。
+   *
+   * 来源（第 163 轮真机复核，接口 `data.replies[]`）：
+   *   - 旧字段 `action`：0 = 未赞，1 = 已赞（实测主流）；
+   *   - 新字段 `liked`：布尔（部分版本下发），归一化时与 action 取或。
+   */
   liked: boolean
   /** 楼中楼条数（主评论才有；楼中楼为 0） */
   rcount: number

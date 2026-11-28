@@ -2,6 +2,7 @@ import { onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'vue-toastification'
 import { comboMatches, resolveShortcut, SHORTCUT_ACTIONS } from '~/constants/shortcuts'
+import { HOME_DRAWN_PENDING_ATTR, HOME_DRAWN_ROOT_ID } from '~/contentScripts/views/HomeDrawn/constants'
 import { settings } from '~/logic'
 import api from '~/utils/api'
 import { getCSRF, isHomePage } from '~/utils/main'
@@ -54,6 +55,32 @@ let autoEnterConsumed = false
 
 /** 自动进入的轮询（等卡片渲染完） */
 let autoEnterTimer: ReturnType<typeof setInterval> | null = null
+/** 自动进入的事件驱动兜底（卡片 / 首页自绘层出现时立刻推进） */
+let autoEnterObserver: MutationObserver | null = null
+/** 自动进入的等待截止时间（毫秒时间戳） */
+let autoEnterDeadline = 0
+/** 自动进入已经尝试了几次（首轮 + 一次重试，第 168 轮） */
+let autoEnterTries = 0
+
+/** 首页自绘层接管后「重锚」聚焦舞台的盯梢定时器（第 168 轮） */
+let takeoverTimer: ReturnType<typeof setInterval> | null = null
+let takeoverDeadline = 0
+
+/** 自动进入轮询间隔 */
+const AUTO_ENTER_INTERVAL = 250
+/**
+ * 自动进入的最长等待。
+ *
+ * ⚠️ 第 168 轮：原来是 40 × 250ms = **10s** 硬上限。首页自绘（HomeDrawn）先拉接口
+ * 再渲染卡片，慢的时候会超过 10s；到点静默放弃后 autoEnterConsumed 仍为 false，
+ * 但也再没有任何地方会重新排期 → 本次加载永远停在网格视图。
+ */
+const AUTO_ENTER_MAX_WAIT = 30_000
+/** 自动进入最多尝试次数：首轮 + 失败后重试一次（第 168 轮） */
+const AUTO_ENTER_MAX_TRIES = 2
+/** 重锚盯梢的间隔 / 上限 */
+const TAKEOVER_WATCH_INTERVAL = 200
+const TAKEOVER_WATCH_MAX_WAIT = 60_000
 
 /** 进入聚焦模式时的 pathname：只有这个路径真的变了才退出（search / hash 变化不算） */
 let focusEntryPathname = ''
@@ -63,6 +90,30 @@ function stopAutoEnterTimer() {
     clearInterval(autoEnterTimer)
     autoEnterTimer = null
   }
+}
+
+/** 停掉自动进入的等待（轮询 + 事件驱动兜底一起停） */
+function stopAutoEnterWait() {
+  stopAutoEnterTimer()
+  autoEnterObserver?.disconnect()
+  autoEnterObserver = null
+}
+
+/** 停掉「首页自绘层接管后重锚聚焦舞台」的盯梢 */
+function stopTakeoverWatch() {
+  if (takeoverTimer) {
+    clearInterval(takeoverTimer)
+    takeoverTimer = null
+  }
+}
+
+/**
+ * 首页自绘层是否正在挂载（正在拉首屏接口）。
+ *
+ * 由 HomeDrawn/mount.ts 在预取期间挂在 `<html>` 上。见 tryAutoEnter 的说明。
+ */
+function isHomeDrawnPending(): boolean {
+  return document.documentElement.hasAttribute(HOME_DRAWN_PENDING_ATTR)
 }
 
 /** 写持久化值；settings 尚未加载完成（默认值）时也不报错 */
@@ -492,18 +543,24 @@ function resetCards() {
  *
  * `options.persist`：是否把「已进入」写进 settings（默认 true）。
  * 切页面等被动场景传 false，避免把用户「只是切了个 tab」记成「想用聚焦模式」。
+ *
+ * @returns 是否**真的**进入了聚焦模式。
+ *
+ * ⚠️ 第 168 轮：原来返回 void，拿不到卡片 / 定位容器时**静默 return**，
+ * 调用方（自动进入）既无法判断失败也无法重试 —— 用户看到的就是「刷新后没进 3D Flip」。
+ * 现在把结果显式返回给调用方，由它决定是否重试。
  */
-export function enterFocusBrowse(options: { persist?: boolean } = {}) {
+export function enterFocusBrowse(options: { persist?: boolean } = {}): boolean {
   const { persist = true } = options
   if (document.documentElement.classList.contains(FOCUS_CLASS))
-    return
+    return true
   const scrollRoot = getScrollRoot()
   cardEls = collectCards()
   if (!cardEls.length)
-    return
+    return false
   rootEl = resolveStage(cardEls)
   if (!rootEl)
-    return
+    return false
   cardHeight = 0
 
   // 记录 active
@@ -530,6 +587,9 @@ export function enterFocusBrowse(options: { persist?: boolean } = {}) {
   focusEntryPathname = location.pathname
   if (persist)
     persistFocusBrowse(true)
+
+  // 首页自绘层可能晚于本次进入才接管：盯住它，接管后重锚到自绘层的卡片上（第 168 轮）
+  watchHomeDrawnTakeover()
 
   resizeObserver = new ResizeObserver(() => {
     // 视口变化会改变卡片宽度 → 内容换行与高度都会变，必须重新量高度
@@ -587,6 +647,7 @@ export function enterFocusBrowse(options: { persist?: boolean } = {}) {
   })
   mutationObserver.observe(rootEl, { childList: true, subtree: true })
   cleanupObserver = () => mutationObserver.disconnect()
+  return true
 }
 
 /**
@@ -621,8 +682,89 @@ export function exitFocusBrowse(options: { persist?: boolean } = {}) {
 
   // 退出成功后消费「自动进入」机会，并（默认）把状态写进 settings
   autoEnterConsumed = true
+  stopTakeoverWatch()
   if (persist)
     persistFocusBrowse(false)
+}
+
+/**
+ * 钉住「首页自绘层晚于聚焦模式接管」这一时机（第 168 轮）。
+ *
+ * 首页有两条渲染路径：旧 Home（`#bewly` shadow root 里）与 HomeDrawn（light DOM 覆盖层）。
+ * HomeDrawn 先拉接口再渲染，**旧 Home 的卡片往往先出现** —— 自动进入这时会以旧 Home 的
+ * 网格为舞台；HomeDrawn 随后接管并把旧首页整块隐藏，聚焦模式于是锚在一棵看不见的树上
+ * （html 上仍有 `bewly-focus-browse`，但屏幕上就是普通网格）。
+ *
+ * 这里在进入聚焦模式后盯住覆盖层：一旦它带着卡片出现，且当前卡片不在它里面，就重锚一次。
+ */
+function watchHomeDrawnTakeover() {
+  // 自绘层只在首页接管；其它页面进入聚焦模式时不必盯
+  if (!isHomePage())
+    return
+  // 已经锚在自绘层里就不必盯：只有「旧首页卡片 → 自绘层接管」这一种错位要修
+  if (document.getElementById(HOME_DRAWN_ROOT_ID))
+    return
+  stopTakeoverWatch()
+  takeoverDeadline = Date.now() + TAKEOVER_WATCH_MAX_WAIT
+  takeoverTimer = setInterval(reanchorFocusOnDrawn, TAKEOVER_WATCH_INTERVAL)
+}
+
+/** 首页自绘层接管后，把聚焦舞台重锚到它的卡片上 */
+function reanchorFocusOnDrawn() {
+  if (!isFocusBrowseActive() || Date.now() > takeoverDeadline) {
+    stopTakeoverWatch()
+    return
+  }
+  const drawn = document.getElementById(HOME_DRAWN_ROOT_ID)
+  if (!drawn)
+    return
+  if (!drawn.querySelector('[data-video-card]'))
+    return
+  stopTakeoverWatch()
+  // 卡片已经全部在自绘层里 → 本来就锚对了
+  if (cardEls.length && cardEls.every(card => drawn.contains(card)))
+    return
+  if (rootEl && drawn.contains(rootEl))
+    return
+  console.warn('[bewly] focus browse: home drawn took over after focus entry, re-anchor focus stage')
+  exitFocusBrowse({ persist: false })
+  if (!enterFocusBrowse({ persist: false }))
+    console.warn('[bewly] focus browse: re-anchor failed, fall back to grid view')
+}
+
+/**
+ * 尝试自动进入一次。
+ *
+ * @returns true = 已进入 / 已经不需要再等；false = 还要继续等
+ */
+function tryAutoEnter(): boolean {
+  if (autoEnterConsumed || isFocusBrowseActive()) {
+    stopAutoEnterWait()
+    return true
+  }
+  // 等待期间用户关掉了设置项（设置页 / 导入配置）→ 放弃自动进入
+  if (!settings.value.focusBrowseEnabled) {
+    autoEnterConsumed = true
+    stopAutoEnterWait()
+    return true
+  }
+  // 首页自绘层正在拉首屏接口：此刻旧首页的卡片随后会被整块隐藏，
+  // 现在进入就会把舞台锚在看不见的旧网格上（第 168 轮根因）→ 等它挂载完
+  if (isHomeDrawnPending())
+    return false
+  if (!collectCards().length)
+    return false
+  if (enterFocusBrowse({ persist: false })) {
+    stopAutoEnterWait()
+    return true
+  }
+  // 卡片在、但舞台/定位容器还拿不到：允许重试一次（第 168 轮）
+  autoEnterTries += 1
+  if (autoEnterTries >= AUTO_ENTER_MAX_TRIES) {
+    console.warn('[bewly] focus browse: auto enter failed, fall back to grid view')
+    stopAutoEnterWait()
+  }
+  return false
 }
 
 /**
@@ -985,8 +1127,11 @@ export function useFocusBrowse() {
   /**
    * 页面加载后若上次是「进入」状态，等卡片渲染完再自动进入（第 81 轮）。
    *
-   * 卡片是异步渲染的：立刻 enter 会因拿不到卡片而静默失败，所以用 250ms 轮询等，
-   * 最多等 10s；autoEnterConsumed 保证本次页面加载只尝试一次。
+   * 第 168 轮重写（用户反馈「刷新后经常卡在网格视图」）：
+   * - 不再用「40 × 250ms = 10s」的固定上限：首页自绘先拉接口再渲染，慢的时候超过 10s。
+   *   现在上限 30s，并且**事件驱动 + 轮询双管齐下**（卡片 / 自绘层一出现就推进）；
+   * - 首页自绘层正在拉接口时先不进入（见 tryAutoEnter），避免把舞台锚在随后被隐藏的旧首页上；
+   * - 进入失败不再静默：enterFocusBrowse 返回布尔，失败后重试一次，彻底失败才 warn 并放行网格视图。
    */
   function scheduleAutoEnter() {
     if (autoEnterConsumed || isFocusBrowseActive())
@@ -998,30 +1143,36 @@ export function useFocusBrowse() {
     if (!settings.value.focusBrowseEnabled)
       return
 
-    stopAutoEnterTimer()
-    let attempts = 0
+    stopAutoEnterWait()
+    autoEnterTries = 0
+    autoEnterDeadline = Date.now() + AUTO_ENTER_MAX_WAIT
+    // 兜底轮询：覆盖「卡片 / 自绘层何时出现」这类没有事件可挂的等待
     autoEnterTimer = setInterval(() => {
-      attempts += 1
-      if (autoEnterConsumed || isFocusBrowseActive()) {
-        stopAutoEnterTimer()
+      if (Date.now() > autoEnterDeadline) {
+        console.warn('[bewly] focus browse: auto enter timeout, cards/stage not ready')
+        stopAutoEnterWait()
         return
       }
-      // 等待期间用户关掉了设置项（设置页 / 导入配置）→ 放弃自动进入
-      if (!settings.value.focusBrowseEnabled) {
-        autoEnterConsumed = true
-        stopAutoEnterTimer()
+      tryAutoEnter()
+    }, AUTO_ENTER_INTERVAL)
+    // 事件驱动：首页自绘层挂载完成（pending 标记消失）/ 覆盖层插入 body 时立刻推进
+    autoEnterObserver = new MutationObserver(() => {
+      if (Date.now() > autoEnterDeadline)
         return
-      }
-      if (collectCards().length > 0) {
-        autoEnterConsumed = true
-        stopAutoEnterTimer()
-        // 已经是持久化 true 的状态，这里不再写一遍 settings
-        enterFocusBrowse({ persist: false })
-        return
-      }
-      if (attempts >= 40)
-        stopAutoEnterTimer()
-    }, 250)
+      tryAutoEnter()
+    })
+    try {
+      autoEnterObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: [HOME_DRAWN_PENDING_ATTR],
+      })
+      if (document.body)
+        autoEnterObserver.observe(document.body, { childList: true })
+    }
+    catch {
+      // 观察不到时退回纯轮询
+    }
+    tryAutoEnter()
   }
 
   /** 预览抽屉是否打开（抽屉打开期间 App / IframeDrawer 会改主页面 URL，那不是路由跳转） */
@@ -1076,7 +1227,8 @@ export function useFocusBrowse() {
     emitter.off('command-toggle-focus-browse')
     window.removeEventListener('historyChange', onHistoryChange)
     window.removeEventListener('popstate', onHistoryChange)
-    stopAutoEnterTimer()
+    stopAutoEnterWait()
+    stopTakeoverWatch()
     // 组件卸载（切页面 / 关闭标签页）不属于「用户主动退出」，不改持久化值
     exitFocusBrowse({ persist: false })
   })

@@ -67,6 +67,7 @@ import { injectCSS, scrollToTop } from '~/utils/dom'
 import {
   HOME_DRAWN_ACTIVE_CLASS,
   HOME_DRAWN_HIDDEN_ATTR,
+  HOME_DRAWN_PENDING_ATTR,
   HOME_DRAWN_ROOT_ID,
 } from './constants'
 import { prefetchHomeFeed } from './fetcher'
@@ -432,7 +433,18 @@ async function doSetup(): Promise<boolean> {
     return false
 
   // 闸门 4：预取第 1 页（此时还没动过任何原生 DOM）
-  const data = await prefetch()
+  //
+  // 第 168 轮：预取期间在 <html> 上挂 pending 标记 —— 这段时间里旧首页的卡片
+  // 「已经在渲染但马上会被整块隐藏」，useFocusBrowse 的自动进入会据此先等一等，
+  // 避免把 3D Flip 的舞台锚在随后被隐藏的旧网格上。
+  document.documentElement.setAttribute(HOME_DRAWN_PENDING_ATTR, '')
+  let data: Awaited<ReturnType<typeof prefetch>> = null
+  try {
+    data = await prefetch()
+  }
+  finally {
+    document.documentElement.removeAttribute(HOME_DRAWN_PENDING_ATTR)
+  }
   if (!data)
     return false
 

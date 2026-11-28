@@ -179,7 +179,7 @@ function onReply(): void {
         -->
         <button
           type="button"
-          class="bcd-thread__reply"
+          class="bcd-thread__reply-btn"
           :aria-label="replyAria"
           :title="replyAria"
           :data-rpid="item.rpid"
@@ -415,7 +415,14 @@ function onReply(): void {
  *
  * 与点赞按钮同口径：B 站全局 button 样式会塞背景 / 边框，关键属性带 !important。
  */
-.bcd-thread__reply {
+/**
+ * 第 168 轮：类名从 `.bcd-thread__reply` 改为 `.bcd-thread__reply-btn`。
+ *
+ * 原来按钮和「楼中楼条目」共用同一个类名，按钮的 `display: inline-flex` +
+ * `height: 20px` + `line-height: 1` 把每条楼中楼压成 20px 高、正文互相重叠
+ * （用户截图里的「子评论挤在一起」）。
+ */
+.bcd-thread__reply-btn {
   display: inline-flex;
   gap: 4px;
   align-items: center;
@@ -435,7 +442,7 @@ function onReply(): void {
     background-color 0.15s ease;
 }
 
-.bcd-thread__reply:hover {
+.bcd-thread__reply-btn:hover {
   color: var(--bew-theme-color, var(--bew-bili-blue, hsl(195 100% 42%))) !important;
   background: var(--bew-fill-1) !important;
 }
@@ -490,7 +497,7 @@ function onReply(): void {
 }
 
 .bcd-thread__like:focus-visible,
-.bcd-thread__reply:focus-visible,
+.bcd-thread__reply-btn:focus-visible,
 .bcd-thread__more:focus-visible {
   outline: 2px solid var(--bew-theme-color, hsl(195 100% 42%));
   outline-offset: 2px;
@@ -503,6 +510,14 @@ function onReply(): void {
   border-radius: 3px;
 }
 
+/**
+ * 第 168 轮：楼中楼条目明确「一行一条、可换行」。
+ *
+ * 之前条目被误套上按钮样式（见上）导致压成 20px 高、正文重叠；现在：
+ * - 列表纵向排列 + 6px 间距；
+ * - 每条 `display: block`、`line-height: 1.6`、`white-space: pre-wrap`；
+ * - 名字 / 冒号 / 正文在同一行内自然换行（inline 元素，不用 flex，避免长文本被压成单行）。
+ */
 .bcd-thread__replies {
   display: flex;
   flex-direction: column;
@@ -518,6 +533,14 @@ function onReply(): void {
   background: color-mix(in oklab, var(--bew-fill-1) 70%, transparent);
   border-left: 2px solid color-mix(in oklab, var(--bew-theme-color, #00a1d6) 32%, transparent);
   border-radius: 0 8px 8px 0;
+}
+
+.bcd-thread__reply {
+  display: block;
+  min-height: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .bcd-thread__reply-name {
@@ -564,7 +587,7 @@ function onReply(): void {
 @media (prefers-reduced-motion: reduce) {
   .bcd-thread,
   .bcd-thread__like,
-  .bcd-thread__reply {
+  .bcd-thread__reply-btn {
     transition: none;
   }
 }

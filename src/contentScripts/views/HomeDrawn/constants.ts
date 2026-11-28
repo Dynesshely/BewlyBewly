@@ -46,6 +46,19 @@ export const HOME_DRAWN_ROOT_ID = 'bewly-home-drawn-root'
 export const HOME_DRAWN_ACTIVE_CLASS = 'bewly-home-drawn'
 
 /**
+ * 「首页自绘层正在挂载（正在拉首屏接口）」标记（第 168 轮）。
+ *
+ * 挂在 `<html>` 上，只在 `setupHomeDrawnPage()` 的预取阶段存在。
+ *
+ * 为什么需要它：首页有两条渲染路径 —— 旧 Home（`#bewly` shadow root）与自绘层。
+ * 旧 Home 的卡片**往往先出现**，而 `useFocusBrowse.scheduleAutoEnter()` 一旦看到
+ * 「有卡片」就会进入 3D Flip 并把舞台锚在那棵随后被自绘层隐藏的树上 → 用户看到的是
+ * 普通网格、html 上却留着 `bewly-focus-browse`。自动进入读这个标记，
+ * 就能在自绘层挂载完成前先等一等，避免锚错树。
+ */
+export const HOME_DRAWN_PENDING_ATTR = 'data-bewly-home-drawn-pending'
+
+/**
  * 被隐藏的**旧首页 DOM** 上的标记属性。
  *
  * 关键事实（真机 dump）：**首页没有 `#app`**。`contentScripts/index.ts` 的

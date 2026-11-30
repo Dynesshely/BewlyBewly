@@ -599,6 +599,13 @@ const DUPLICATE_WHITELIST_SELECTOR = [
   '.video-pod__list',
   '.bewly-comment-column',
   '#commentapp',
+  // 第 170 轮：自绘评论区（评论 / 弹幕 / 合集）整块在白名单里。
+  // 合集面板里有 ≥3 个 `/video/BV` 链接，而「向上找最外层容器」只走 8 层深度、
+  // 到不了 #commentapp 就停了 → 曾把 `#bewly-comment-drawn` 当成重复推荐栏隐藏
+  // （真机表现：切到「合集」标签后整块评论区消失，`data-bewly-rail-taken` 落在评论根上）。
+  '#bewly-comment-drawn',
+  '.bcd-root',
+  '.bcd-season-panel',
   '#bewly-video-page',
   // 左列 dock 的固定成员：信息栏 / 工具栏 / 简介 / 标签 / 资源列表，
   // 它们内部也可能有 3 个以上视频链接，但绝不是「推荐栏」
@@ -633,6 +640,9 @@ export function hideDuplicateRecommendBlocks(): number {
   }
 
   const links = Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/video/BV"]'))
+    // 白名单先过一遍（`closest` 往上找不限深度）：合集 / 选集 / 评论列里的视频链接是**内容**，
+    // 不是重复推荐栏。下面的逐层循环只看 8 层，靠它兜不住深嵌套的结构。
+    .filter(link => !link.closest(DUPLICATE_WHITELIST_SELECTOR))
     .filter(link => !link.closest(`[${TAKEN_ATTR}]`) && inView(link))
 
   const qualifying = new Set<HTMLElement>()

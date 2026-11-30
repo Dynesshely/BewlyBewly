@@ -56,6 +56,27 @@ export interface DanmakuLabels {
   seekTo: string
 }
 
+/**
+ * 「合集」分页的文案（第 170 轮）。
+ *
+ * 只在视频属于某个 UP 主合集（ugc_season）时用得到：没有合集就没有 tab，
+ * 因此这里不需要「空态 / 失败态」文案（失败与无合集在 UI 上等价）。
+ */
+export interface SeasonLabels {
+  /** 主面板第三个 tab 的文字 */
+  tab: string
+  /** 合集头副标题：`{count}` 是条目总数 */
+  count: string
+  /** 「播放全部」按钮（跳第一个视频） */
+  playAll: string
+  /** 条目播放量：`{count}` 是格式化后的播放量（如 106.3万） */
+  viewCount: string
+  /** 当前视频上的「正在播放」标记 */
+  current: string
+  /** 条目无障碍名称：`{title}` 是视频标题 */
+  episodeAria: string
+}
+
 export interface CommentDrawnMessages {
   /** 排序 tab */
   sortHot: string
@@ -67,6 +88,8 @@ export interface CommentDrawnMessages {
   danmakuMissing: string
   /** 第 158 轮：自绘弹幕列表的表头与状态文案 */
   danmaku: DanmakuLabels
+  /** 第 170 轮：合集分页 */
+  season: SeasonLabels
   sortLatest: string
   /** `{count}` 是总条数文本 */
   total: string
@@ -160,6 +183,14 @@ const CMN_CN: CommentDrawnMessages = {
     retry: '重试',
     seekTo: '跳转到 {time}',
   },
+  season: {
+    tab: '合集',
+    count: '共 {count} 个视频',
+    playAll: '播放全部',
+    viewCount: '{count} 播放',
+    current: '正在播放',
+    episodeAria: '播放合集视频：{title}',
+  },
   sortLatest: '按时间',
   total: '{count} 条评论',
   loadingMore: '加载中…',
@@ -234,6 +265,14 @@ const CMN_TW: CommentDrawnMessages = {
     errorTitle: '彈幕載入失敗',
     retry: '重試',
     seekTo: '跳轉到 {time}',
+  },
+  season: {
+    tab: '合集',
+    count: '共 {count} 部影片',
+    playAll: '播放全部',
+    viewCount: '{count} 次播放',
+    current: '正在播放',
+    episodeAria: '播放合集影片：{title}',
   },
   sortLatest: '按時間',
   total: '{count} 則留言',
@@ -311,6 +350,14 @@ const JYUT: CommentDrawnMessages = {
     retry: '再試一次',
     seekTo: '跳去 {time}',
   },
+  season: {
+    tab: '合集',
+    count: '一共 {count} 條片',
+    playAll: '播晒佢',
+    viewCount: '{count} 次播放',
+    current: '播緊呢條',
+    episodeAria: '播合集條片：{title}',
+  },
   sortLatest: '按時間',
   total: '{count} 條留言',
   loadingMore: '載入緊…',
@@ -381,6 +428,14 @@ const EN: CommentDrawnMessages = {
     errorTitle: 'Failed to load danmaku',
     retry: 'Retry',
     seekTo: 'Jump to {time}',
+  },
+  season: {
+    tab: 'Collection',
+    count: '{count} videos',
+    playAll: 'Play all',
+    viewCount: '{count} views',
+    current: 'Now playing',
+    episodeAria: 'Play collection video: {title}',
   },
   sortLatest: 'Newest',
   total: '{count} comments',

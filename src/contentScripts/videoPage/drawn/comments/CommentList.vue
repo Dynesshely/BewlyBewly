@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { SeasonData } from '../season/types'
 import type { DanmakuItem } from './danmakuList'
 /**
  * 自绘评论列表容器（第 110 轮）。
@@ -46,6 +47,8 @@ import type { DanmakuItem } from './danmakuList'
 import type { CommentTarget } from './fetcher'
 import type { CommentItem, CommentSort } from './types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { currentBvidFromLocation, loadSeason } from '../season/api'
+import SeasonPanel from '../season/SeasonPanel.vue'
 import CommentComposer from './CommentComposer.vue'
 import CommentThread from './CommentThread.vue'
 import {
@@ -102,11 +105,19 @@ const onlyUp = ref(false)
  * 弹幕走官方 XML 接口自绘表格列表（`./danmakuList`），原生容器由
  * `videoPage.scss` 里的「压平」规则收掉高度。
  */
-type MainPanel = 'comments' | 'danmaku'
+/**
+ * 主面板三选一（第 170 轮新增 `'season'`）。
+ *
+ * `'season'` 只在**当前视频属于某个 UP 主合集**时才有对应 tab；
+ * 没有合集时面板结构完全与第 158 轮一致（两个 tab），不影响任何既有逻辑。
+ */
+type MainPanel = 'comments' | 'danmaku' | 'season'
 const PANEL_STORAGE_KEY = 'bewly-comment-panel'
 const panel = ref<MainPanel>((() => {
   try {
-    return sessionStorage.getItem(PANEL_STORAGE_KEY) === 'danmaku'
+    const saved = sessionStorage.getItem(PANEL_STORAGE_KEY)
+    // 'season' 不恢复：合集有无取决于当前视频，交给挂载后的 ensureSeason 决定
+    return saved === 'danmaku'
       ? 'danmaku'
       : 'comments'
   }
@@ -133,6 +144,49 @@ const danmakuQuery = ref('')
 /** 正在刷新（刷新按钮禁用 + 文案） */
 const danmakuRefreshing = ref(false)
 
+// ======================= 合集分页（第 170 轮） =======================
+//
+// 与评论 / 弹幕同级：当前视频属于某个 UP 主合集（ugc_season）时多出一个 tab。
+// 数据 / 归一化 / 格式化全部在 ../season/ 里，本组件只负责「取一次 → 是否露 tab → 挂面板」。
+
+/** 归一化后的合集数据；null = 没有合集 / 接口失败（此时不渲染 tab） */
+const season = ref<SeasonData | null>(null)
+/** 合集请求是否还在进行（期间不露 tab，避免「先出现再消失」） */
+const seasonLoading = ref(false)
+
+/** 有可用合集才渲染第三个 tab */
+const hasSeason = computed(() => season.value !== null && season.value.total > 0)
+/** 合集面板实例（切回该 tab 时让它把「当前视频」重新滚进可视区） */
+const seasonPanelRef = ref<InstanceType<typeof SeasonPanel> | null>(null)
+
+/**
+ * 拉一次合集（按 bvid 键控，模块级缓存，同一视频只会真的请求一次）。
+ *
+ * 失败 / 无合集都落到 `season = null`：tab 不出现，页面与改动前完全一致。
+ */
+async function ensureSeason(): Promise<void> {
+  if (seasonLoading.value)
+    return
+  const bvid = currentBvidFromLocation()
+  if (!bvid) {
+    season.value = null
+    return
+  }
+  seasonLoading.value = true
+  try {
+    season.value = await loadSeason(bvid)
+  }
+  catch {
+    season.value = null
+  }
+  finally {
+    seasonLoading.value = false
+    // 从「合集」切过视频 / 合集消失：面板不能停在一个已经不存在的视图上
+    if (!season.value && panel.value === 'season')
+      switchPanel('comments')
+  }
+}
+
 function switchPanel(next: MainPanel): void {
   panel.value = next
   try {
@@ -144,6 +198,9 @@ function switchPanel(next: MainPanel): void {
   // 切到弹幕且还没加载过 → 拉一次（同 cid 命中缓存时不会再发请求）
   if (next === 'danmaku' && danmakuStatus.value === 'idle')
     void ensureDanmaku()
+  // 第 170 轮：切回合集面板时重新对准当前视频（用户可能滚走 / 视口变矮了）
+  if (next === 'season')
+    void nextTick(() => seasonPanelRef.value?.revealCurrent())
 }
 
 /**
@@ -752,6 +809,8 @@ onMounted(async () => {
   // （不提前请求，弹幕接口只会在真正需要时发一次）。
   if (panel.value === 'danmaku')
     void ensureDanmaku()
+  // 第 170 轮：合集要在**挂载时就探一次**——tab 是否存在取决于这个结果，不能等用户点
+  void ensureSeason()
 })
 
 onBeforeUnmount(() => {
@@ -780,6 +839,12 @@ watch(() => props.aid, async () => {
   page.value = 0
   hasMore.value = true
   failed.value = false
+  // 第 170 轮：换视频 → 合集可能变成另一份（或干脆没有）：重置后重新探一次。
+  // 先置 null 让第三个 tab 立刻消失，避免旧合集的条目短暂留在新视频下。
+  season.value = null
+  if (panel.value === 'season')
+    switchPanel('comments')
+  void ensureSeason()
   await loadPage(1)
 })
 
@@ -861,6 +926,14 @@ defineExpose({
   getDanmakuStatus: () => danmakuStatus.value,
   /** 重新拉弹幕（跳过缓存） */
   reloadDanmaku: () => ensureDanmaku({ force: true }),
+  /** 第 170 轮：合集分页的公开面（调试 / e2e 断言用） */
+  getSeason: () => season.value,
+  hasSeason: () => hasSeason.value,
+  getSeasonStatus: () => (seasonLoading.value
+    ? 'loading'
+    : hasSeason.value
+      ? 'ready'
+      : 'none'),
 })
 </script>
 
@@ -898,6 +971,19 @@ defineExpose({
         @click="switchPanel('danmaku')"
       >
         {{ t.danmakuTab }}
+      </button>
+      <!-- 第 170 轮：仅当前视频属于某个 UP 主合集时才有第三个 tab -->
+      <button
+        v-if="hasSeason"
+        type="button"
+        role="tab"
+        class="bcd-panel-tab"
+        :class="{ 'is-active': panel === 'season' }"
+        :aria-selected="panel === 'season'"
+        data-bcd-panel="season"
+        @click="switchPanel('season')"
+      >
+        {{ t.season.tab }}
       </button>
     </div>
 
@@ -1224,6 +1310,19 @@ defineExpose({
           </div>
         </div>
       </div>
+    </div>
+
+    <!--
+      合集面板（第 170 轮）：自绘目录，不碰原生 `.video-pod`。
+      只在 hasSeason 时渲染；切走（v-show 隐藏）时状态留在组件里，切回来原样恢复。
+    -->
+    <div
+      v-if="hasSeason && season"
+      v-show="panel === 'season'"
+      class="bcd-season-panel"
+      data-bcd-season-panel
+    >
+      <SeasonPanel ref="seasonPanelRef" :season="season" />
     </div>
 
     <!--
@@ -1752,6 +1851,16 @@ defineExpose({
 .bcd-danmaku__retry:hover {
   color: var(--bew-text-1);
   background: var(--bew-elevated);
+}
+
+/* ===== 合集面板（第 170 轮） ===== */
+/* 只做「占满剩余高度 + 内部滚动」的容器；视觉全部在 SeasonPanel.vue 里 */
+.bcd-season-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* ===== 楼中楼二级页 + 局部 toast（第 163 轮） ===== */

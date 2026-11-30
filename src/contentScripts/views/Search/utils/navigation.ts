@@ -4,10 +4,10 @@ import { settings } from '~/logic'
 import { isHomePage } from '~/utils/main'
 
 /**
- * 搜索起始页的跳转行为。
+ * 普通链接（直达链接 / 视频）的打开方式：沿用设置里的 `searchBarLinkOpenMode`。
  *
- * 打开方式沿用设置里的 `searchBarLinkOpenMode`（和搜索栏保持一致），
- * 不新增设置项。
+ * 只有「跳转搜索结果」被强制改成新标签页（见 {@link SEARCH_RESULT_TARGET}），
+ * 其余跳转仍尊重用户设置。
  */
 function resolveLinkTarget(): '_blank' | '_self' {
   const mode = settings.value.searchBarLinkOpenMode
@@ -21,6 +21,14 @@ function resolveLinkTarget(): '_blank' | '_self' {
   return '_blank'
 }
 
+/**
+ * 搜索结果页的打开方式（第 169 轮：**固定新标签页**）。
+ *
+ * 用户要求「跳转搜索结果时统一在新标签页打开而不是当前标签页」。
+ * 技术上也更合理：自绘搜索页是整页覆盖层，在当前标签页跳走 = 覆盖层连同滚动位置一起丢掉。
+ */
+const SEARCH_RESULT_TARGET = '_blank'
+
 export function openUrl(url: string) {
   if (!url)
     return
@@ -32,7 +40,7 @@ export async function navigateToSearch(keyword: string) {
   const term = keyword.trim()
   if (!term)
     return
-  window.open(`//search.bilibili.com/all?keyword=${encodeURIComponent(term)}`, resolveLinkTarget())
+  window.open(`//search.bilibili.com/all?keyword=${encodeURIComponent(term)}`, SEARCH_RESULT_TARGET)
   try {
     await addSearchHistory({
       value: term,

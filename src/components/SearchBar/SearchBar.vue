@@ -3,11 +3,9 @@ import type { HistoryItem, SuggestionItem, SuggestionResponse } from './searchHi
 import { onKeyStroke, useDebounceFn } from '@vueuse/core'
 
 import DOMPurify from 'dompurify'
-import { settings } from '~/logic'
 import api from '~/utils/api'
 import { findLeafActiveElement } from '~/utils/element'
 
-import { isHomePage } from '~/utils/main'
 import {
   addSearchHistory,
   clearAllSearchHistory,
@@ -77,20 +75,14 @@ const handleInput = useDebounceFn(() => {
 
 async function navigateToSearchResultPage(keyword: string) {
   if (keyword) {
-    let target = '_blank'
-    if (settings.value.searchBarLinkOpenMode === 'currentTabIfNotHomepage') {
-      target = isHomePage()
-        ? '_blank'
-        : '_self'
-    }
-    else if (settings.value.searchBarLinkOpenMode === 'currentTab') {
-      target = '_self'
-    }
-    else if (settings.value.searchBarLinkOpenMode === 'newTab') {
-      target = '_blank'
-    }
-
-    window.open(`//search.bilibili.com/all?keyword=${encodeURIComponent(keyword)}`, target)
+    /**
+     * 第 169 轮：搜索结果**统一在新标签页打开**（用户要求）。
+     *
+     * 原来跟随 `settings.searchBarLinkOpenMode`，默认 `currentTabIfNotHomepage`
+     * 会在非首页时把当前页替换成搜索结果页 —— 从自绘页（首页 3D Flip / 空间页 /
+     * 搜索页）搜一下就把覆盖层顶掉了，回退也回不来。
+     */
+    window.open(`//search.bilibili.com/all?keyword=${encodeURIComponent(keyword)}`, '_blank')
     const searchItem = {
       value: keyword,
       timestamp: Number(new Date()),

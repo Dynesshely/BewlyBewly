@@ -16,6 +16,36 @@ const HOME_DRAWN_CARD_SELECTOR = '#bewly-home-drawn-root [data-video-card]'
 const NATIVE_CARD_SELECTOR = '.bili-video-card'
 const ACTIVE_ATTR = 'data-keyboard-active'
 const WHEEL_THRESHOLD = 55
+
+/**
+ * 自绘页面的滚动容器清单（第 169 轮收敛到一处）。
+ *
+ * 这些页面把内容放在自己的 `position: fixed` 覆盖层里、由 `*-shell` 元素滚动，
+ * 页面级 `<html>` 并不滚动。全局「锁滚动翻卡」的捕获阶段监听如果把它们一起
+ * preventDefault，就会表现为「滚轮完全没反应」。
+ *
+ * ⚠️ 新增自绘页时同步在这里加（shell 类名 + 覆盖层根 id）：
+ *   首页 HomeDrawn / 空间页 Space / 搜索页 Search / 动态页 Dynamic /
+ *   频道页 Channel / 热门 Popular / 消息 MessageDrawn / 直播 Live
+ */
+const DRAWN_SCROLL_SHELLS = [
+  '.bewly-home-shell',
+  '#bewly-home-drawn-root',
+  '.bewly-space-shell',
+  '#bewly-space-drawn-root',
+  '.bewly-search-shell',
+  '#bewly-search-drawn-root',
+  '.bewly-dynamic-shell',
+  '#bewly-dynamic-drawn-root',
+  '.bewly-channel-shell',
+  '#bewly-channel-drawn-root',
+  '.bewly-popular-shell',
+  '#bewly-popular-root',
+  '.bewly-message-shell',
+  '#bewly-message-drawn-root',
+  '.bew-live-shell',
+  '.bewly-drawn-shell',
+].join(', ')
 const NAV_STATE_KEY = 'bewly-keyboard-nav-state'
 
 export type CardSortMode = 'default' | 'views' | 'duration' | 'newest'
@@ -748,7 +778,10 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
       return
     // 第 161 轮：自绘页面（个人主页 / 首页自绘层等）有自己的滚动容器，
     // 全局「锁滚动翻卡」会把它们的滚轮一起吞掉，用户看到的就是「滚轮滚不动」。
-    if (event.target instanceof Element && event.target.closest('.bewly-space-shell, #bewly-space-drawn-root, .bewly-drawn-shell, #bewly-home-drawn-root'))
+    // 第 169 轮：把清单补齐 —— 之前只列了空间页 / 首页，搜索结果页的
+    // `.bewly-search-shell` 不在其中，于是「搜索结果页滚轮失效」。
+    // 新增自绘页时**必须**把它的 shell / root 加到这里（见下方 shell 清单）。
+    if (event.target instanceof Element && event.target.closest(DRAWN_SCROLL_SHELLS))
       return
     // 聚焦浏览模式自己处理滚轮
     if (isFocusBrowseMode())

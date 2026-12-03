@@ -8,6 +8,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { showToast } from '../actions'
 import { useSharePanelI18n } from './i18n'
+import { cleanShareUrl } from './shareUrl'
 
 const props = defineProps<{
   url: string
@@ -28,12 +29,23 @@ const coords = ref({ top: 0, left: 0 })
 const arrowLeft = ref<number | null>(null)
 const copied = ref<'link' | 'embed' | 'titleLink' | ''>('')
 
-const embedCode = computed(() => `<iframe src="//player.bilibili.com/player.html?bvid=${extractBvid(props.url)}" scrolling="no" border="0" framespacing="0" allowfullscreen="true"></iframe>`)
+/**
+ * 第 171 轮：**所有**分享出口都用清洗后的链接。
+ *
+ * `props.url` 是地址栏原值（带 `trackid` / `spm_id_from` / `vd_source` 等追踪参数），
+ * 复制 / 微信 / QQ / 微博 / 嵌入代码一律走 `shareUrl`，只保留最简视频访问链接。
+ * 地址栏本身不动：页面还要靠那些参数做统计与推荐。
+ */
+const shareUrl = computed(() => cleanShareUrl(props.url))
+
+const embedCode = computed(() => `<iframe src="//player.bilibili.com/player.html?bvid=${extractBvid(shareUrl.value)}" scrolling="no" border="0" framespacing="0" allowfullscreen="true"></iframe>`)
 
 function extractBvid(url: string): string {
   const m = /(BV\w+)/.exec(url)
   return m ? m[1] : ''
 }
+
+/** 嵌入代码里的 bvid 拿不到时不要拼出一个空 src（宁可整段不给） */
 
 function position(): void {
   const el = rootRef.value
@@ -64,8 +76,8 @@ function position(): void {
 const titleLink = computed(() => {
   const title = (props.title || '').trim()
   return title
-    ? `【${title}】${props.url}`
-    : props.url
+    ? `【${title}】${shareUrl.value}`
+    : shareUrl.value
 })
 
 async function copy(text: string, kind: 'link' | 'embed' | 'titleLink'): Promise<void> {
@@ -106,19 +118,19 @@ const targets = computed(() => [
     key: 'wechat',
     label: t.value.wechat,
     icon: 'i-mingcute:wechat-line',
-    onClick: () => copy(props.url, 'link'),
+    onClick: () => copy(shareUrl.value, 'link'),
   },
   {
     key: 'qq',
     label: t.value.qq,
     icon: 'i-mingcute:qq-line',
-    href: `https://connect.qq.com/widget/shareqq/index.html?url=${encodeURIComponent(props.url)}&title=${encodeURIComponent(props.title)}`,
+    href: `https://connect.qq.com/widget/shareqq/index.html?url=${encodeURIComponent(shareUrl.value)}&title=${encodeURIComponent(props.title)}`,
   },
   {
     key: 'weibo',
     label: t.value.weibo,
     icon: 'i-mingcute:weibo-line',
-    href: `https://service.weibo.com/share/share.php?url=${encodeURIComponent(props.url)}&title=${encodeURIComponent(props.title)}`,
+    href: `https://service.weibo.com/share/share.php?url=${encodeURIComponent(shareUrl.value)}&title=${encodeURIComponent(props.title)}`,
   },
 ])
 

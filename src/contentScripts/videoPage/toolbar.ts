@@ -13,6 +13,7 @@
 import { showToast } from './actions'
 import { closeFavPanel, openFavPanel } from './favPanel/panel'
 import { closeSharePanel, isSharePanelOpen, openSharePanel } from './sharePanel/panel'
+import { cleanShareUrl } from './sharePanel/shareUrl'
 import { bumpStatDelta } from './statDelta'
 
 const TOOLBAR_ID = 'bewly-toolbar'
@@ -609,7 +610,10 @@ function renderToolbar(host: HTMLElement): void {
         // 第 159 轮：分享改为**自绘面板**。原生分享弹层在固定布局下经常不出现
         // （实测 .bpx-player-share-panel visibility:hidden 且是空节点），用户看到的就是点了没反应。
         if (action.key === 'share') {
-          const url = location.href.split('#')[0]
+          // 第 171 轮：分享链接在**入口**就清洗一次（去掉 trackid / spm_id_from 等追踪参数），
+          // 面板里所有出口（复制 / 带标题 / 嵌入 / 微信 / QQ / 微博）都拿到同一个净链接。
+          // 地址栏本身不动：B 站还要靠这些参数做统计与推荐。
+          const url = cleanShareUrl(location.href)
           // 第 164 轮：标题优先用页面上真实视频标题（document.title 带着「_哔哩哔哩_bilibili」后缀，
           // 拼成 `【标题】链接` 会多出一串站点名）
           const title = document.querySelector<HTMLElement>('#bewly-info-bar .bvp-info__title')?.textContent?.trim()

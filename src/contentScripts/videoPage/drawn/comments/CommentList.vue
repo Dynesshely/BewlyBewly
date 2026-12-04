@@ -120,7 +120,14 @@ const PANEL_STORAGE_KEY = 'bewly-comment-panel'
 const panel = ref<MainPanel>((() => {
   try {
     const saved = sessionStorage.getItem(PANEL_STORAGE_KEY)
-    // 'season' 不恢复：合集有无取决于当前视频，交给挂载后的 ensureSeason 决定
+    /**
+     * 只恢复 `'danmaku'`，其余一律回到「评论」。
+     *
+     * - `'season'`：合集有无取决于当前视频，交给挂载后的 ensureSeason 决定；
+     * - `'watchLater'`（第 173 轮补）：从稍后再看列表点进新视频时（B 站整页跳转，
+     *   CommentList 会整个重建），恢复这个面板会让评论区**停在上一个视频的稍后再看列表**上，
+     *   用户看到的正是「换了视频，评论区还是那个列表」。
+     */
     return saved === 'danmaku'
       ? 'danmaku'
       : 'comments'
@@ -207,6 +214,8 @@ const watchLaterReason = ref('')
 const watchLaterRefreshing = ref(false)
 /** 是否已经切到过这个 tab：首次切过去才挂载面板（懒加载，不在挂载时就发请求） */
 const watchLaterOpened = ref(false)
+/** 稍后再看面板实例（切回该 tab 时让它把「当前视频」滚进可视区） */
+const watchLaterPanelRef = ref<InstanceType<typeof WatchLaterPanel> | null>(null)
 
 /**
  * 拉一次稍后再看（懒加载入口）。
@@ -298,7 +307,10 @@ async function clearWatchLaterItems(): Promise<void> {
 function switchPanel(next: MainPanel): void {
   panel.value = next
   try {
-    sessionStorage.setItem(PANEL_STORAGE_KEY, next)
+    // 第 173 轮：只持久化「评论 / 弹幕」这两个与视频无关的视图。
+    // 'season' / 'watchLater' 都挂在当前视频上，持久化它们只会在换视频后恢复出一个错位的面板。
+    if (next === 'danmaku' || next === 'comments')
+      sessionStorage.setItem(PANEL_STORAGE_KEY, next)
   }
   catch {
     // sessionStorage 不可用时忽略
@@ -310,9 +322,11 @@ function switchPanel(next: MainPanel): void {
   if (next === 'season')
     void nextTick(() => seasonPanelRef.value?.revealCurrent())
   // 第 172 轮：稍后再看懒加载 —— 第一次切过去才请求（之后切回来 ensure 会直接返回）
+  // 首次切过去才挂载 + 请求；**每次**切回来都要把「当前视频」重新对准
   if (next === 'watchLater') {
     watchLaterOpened.value = true
     void ensureWatchLater()
+    void nextTick(() => watchLaterPanelRef.value?.revealCurrent())
   }
 }
 
@@ -955,7 +969,15 @@ watch(() => props.aid, async () => {
   // 第 170 轮：换视频 → 合集可能变成另一份（或干脆没有）：重置后重新探一次。
   // 先置 null 让第三个 tab 立刻消失，避免旧合集的条目短暂留在新视频下。
   season.value = null
-  if (panel.value === 'season')
+  /**
+   * 第 173 轮：**换视频时一律回到「评论」**。
+   *
+   * 原来只处理了合集（`panel === 'season'` → comments），「稍后再看」漏了：
+   * 在 `/list/watchlater/` 里点下一条视频后（B 站走 SPA 换视频，aid 变、页面不刷新），
+   * 面板就一直停在稍后再看列表上 —— 用户看到「换了视频，评论区还是那个列表」。
+   * 两个辅助面板都是「围绕当前视频/列表」的视图，换视频后回到默认评论列表最符合预期。
+   */
+  if (panel.value === 'season' || panel.value === 'watchLater')
     switchPanel('comments')
   void ensureSeason()
   // 第 172 轮：稍后再看列表与视频无关，但「当前视频」高亮必须跟着换（不重新请求）
@@ -1472,6 +1494,7 @@ defineExpose({
       data-bcd-watchlater-panel
     >
       <WatchLaterPanel
+        ref="watchLaterPanelRef"
         :items="watchLater?.items ?? []"
         :total="watchLater?.total ?? 0"
         :status="watchLaterStatus"

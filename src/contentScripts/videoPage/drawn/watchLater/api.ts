@@ -74,13 +74,33 @@ export function upgradeHttps(url: string): string {
 /**
  * 从当前地址栏取 bvid。
  *
- * 只认 /video/BV…；/list/watchlater/ 这类列表页取不到 → 返回空串，
- * 归一化时所有条目的 isCurrent 都是 false（需求：取不到就都不标）。
+ * 第 173 轮：播放列表页（/list/watchlater/?oid=…&bvid=…）路径里没有 BV，
+ * 但**查询串带 bvid**；再兜一层「标题链接」。三级都取不到才返回空串
+ * （归一化时所有条目的 isCurrent 都是 false，不瞎标）。
  */
 export function currentBvidFromLocation(): string {
   if (typeof location === 'undefined')
     return ''
-  return location.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/)?.[1] ?? ''
+
+  const fromPath = location.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/)?.[1]
+  if (fromPath)
+    return fromPath
+
+  try {
+    const fromQuery = new URL(location.href).searchParams.get('bvid')
+    if (fromQuery && /^BV[0-9A-Za-z]+$/.test(fromQuery))
+      return fromQuery
+  }
+  catch {
+    // URL 解析失败就走 DOM 兜底
+  }
+
+  if (typeof document === 'undefined')
+    return ''
+  const href = document.querySelector<HTMLAnchorElement>(
+    '.video-info-title a[href*="/video/BV"], #viewbox_report a[href*="/video/BV"]',
+  )?.getAttribute('href')
+  return href?.match(/(BV[0-9A-Za-z]+)/)?.[1] ?? ''
 }
 
 /**

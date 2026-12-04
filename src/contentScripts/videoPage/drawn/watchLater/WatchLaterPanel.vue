@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { WatchLaterItem, WatchLaterStatus } from './types'
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { fillNamed, useCommentDrawnI18n } from '../comments/i18n'
 import {
   formatDuration,
@@ -118,11 +118,57 @@ function confirmClearNow(): void {
   emit('clear')
 }
 
+/**
+ * 把「当前视频」那条滚进可视区（第 173 轮）。
+ *
+ * 与合集面板同口径：只滚 `.bwl-scroll` 自身，用 `scrollIntoView` 会连带滚动整页、
+ * 把播放器顶部顶出视口。居中显示，边界由浏览器夹住。
+ *
+ * 没有「当前视频」在列表里（普通视频页 / 未在稍后再看中）时是空操作。
+ */
+async function revealCurrent(): Promise<void> {
+  await nextTick()
+  const container = scrollRef.value
+  if (!container)
+    return
+  const current = container.querySelector<HTMLElement>('[data-watchlater-current]')
+  if (!current)
+    return
+  const containerRect = container.getBoundingClientRect()
+  const currentRect = current.getBoundingClientRect()
+  const delta = (currentRect.top - containerRect.top)
+    - (container.clientHeight - currentRect.height) / 2
+  container.scrollTop = Math.max(0, container.scrollTop + delta)
+}
+
+onMounted(() => {
+  // 已有数据（切回来）时立刻对准；还没数据则等 items 到位后由下面的 watch 触发
+  void revealCurrent()
+})
+
+/**
+ * 数据到位（首次打开 / 刷新完成）或「当前视频」变化后重新对准。
+ *
+ * 首次打开这个 tab 时组件先挂载、数据后到，只靠 onMounted 会滚个空 —— 所以盯 items。
+ */
+watch(
+  () => [
+    props.items.length,
+    props.items.findIndex(item => item.isCurrent),
+  ] as const,
+  ([, currentIndex]) => {
+    if (currentIndex >= 0)
+      void revealCurrent()
+  },
+)
+
 defineExpose({
   /** 供父组件 / e2e 断言：当前列表是否处于「清空」二次确认态 */
   isConfirmingClear: () => confirmClear.value,
   askClear,
   cancelClear,
+  /** 把当前视频滚进可视区（父组件切到本 tab 时调用，也供 e2e 断言） */
+  revealCurrent,
 })
 </script>
 

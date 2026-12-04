@@ -124,8 +124,36 @@ let mountedBvid = ''
 let bridgeBrief: VideoBrief | null = null
 let bridgeBound = false
 
+/**
+ * 当前视频的 BV 号。
+ *
+ * 第 172 轮：原来是「只认 `/video/BV…` 路径」—— 在 `/list/watchlater/?oid=…`、
+ * `/list/ml…` 这类播放列表页上路径里没有 BV（候选视频靠 `oid` 表达），
+ * 于是判定直接落到 `skip:no-bvid`、自绘评论区完全不接管。
+ *
+ * 现在按「路径 → 查询串 bvid → 页面标题链接」逐级兜底：
+ * 标题链接在两类页面上都真实存在（`/video/BV…?spm_id_from=…`），
+ * 且 B 站切集时会同步更新，所以它同时也是「换视频」的信号。
+ */
 function currentBvid(): string {
-  return location.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/)?.[1] ?? ''
+  const fromPath = location.pathname.match(/\/video\/(BV[0-9A-Za-z]+)/)?.[1]
+  if (fromPath)
+    return fromPath
+
+  try {
+    const fromQuery = new URL(location.href).searchParams.get('bvid')
+    if (fromQuery && /^BV[0-9A-Za-z]+$/.test(fromQuery))
+      return fromQuery
+  }
+  catch {
+    // URL 解析失败就走 DOM 兜底
+  }
+
+  // 播放列表页（稍后再看 / 收藏夹 / 合集）：标题链接指向当前视频
+  const href = document.querySelector<HTMLAnchorElement>(
+    '.video-info-title a[href*="/video/BV"], #viewbox_report a[href*="/video/BV"]',
+  )?.getAttribute('href')
+  return href?.match(/(BV[0-9A-Za-z]+)/)?.[1] ?? ''
 }
 
 function sleep(ms: number): Promise<void> {

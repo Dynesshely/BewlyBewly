@@ -77,6 +77,52 @@ export interface SeasonLabels {
   episodeAria: string
 }
 
+/**
+ * 「稍后再看」分页的文案（第 172 轮）。
+ *
+ * 与合集不同，这个 tab **恒出现**（普通视频页与 /list/watchlater/ 都要有）：
+ * 未登录 / 接口失败时显示对应的空态文案，而不是隐藏 tab。
+ */
+export interface WatchLaterLabels {
+  /** 主面板第四个 tab 的文字 */
+  tab: string
+  /** 面板头标题 */
+  title: string
+  /** 面板头副标题：`{count}` 是总数 */
+  count: string
+  /** 刷新按钮 / 刷新中 */
+  refresh: string
+  refreshing: string
+  refreshFailed: string
+  /** 清空按钮 + 二次确认 */
+  clear: string
+  clearConfirm: string
+  clearConfirmYes: string
+  clearConfirmNo: string
+  cleared: string
+  clearFailed: string
+  /** 单条移除 */
+  remove: string
+  removeAria: string
+  removed: string
+  removeFailed: string
+  /** 状态文案 */
+  loading: string
+  emptyTitle: string
+  emptyDescription: string
+  loginTitle: string
+  loginDescription: string
+  errorTitle: string
+  errorDescription: string
+  retry: string
+  /** 条目内文案 */
+  current: string
+  views: string
+  progressPercent: string
+  progressDone: string
+  itemAria: string
+}
+
 export interface CommentDrawnMessages {
   /** 排序 tab */
   sortHot: string
@@ -90,6 +136,8 @@ export interface CommentDrawnMessages {
   danmaku: DanmakuLabels
   /** 第 170 轮：合集分页 */
   season: SeasonLabels
+  /** 第 172 轮：稍后再看分页 */
+  watchLater: WatchLaterLabels
   sortLatest: string
   /** `{count}` 是总条数文本 */
   total: string
@@ -191,6 +239,37 @@ const CMN_CN: CommentDrawnMessages = {
     current: '正在播放',
     episodeAria: '播放合集视频：{title}',
   },
+  watchLater: {
+    tab: '稍后再看',
+    title: '稍后再看',
+    count: '共 {count} 个视频',
+    refresh: '刷新',
+    refreshing: '刷新中…',
+    refreshFailed: '刷新失败，请稍后再试',
+    clear: '清空',
+    clearConfirm: '确定清空稍后再看？清空后无法恢复。',
+    clearConfirmYes: '清空',
+    clearConfirmNo: '取消',
+    cleared: '稍后再看已清空',
+    clearFailed: '清空失败，列表已恢复',
+    remove: '移除',
+    removeAria: '从稍后再看移除：{title}',
+    removed: '已从稍后再看移除',
+    removeFailed: '移除失败，已恢复',
+    loading: '加载中…',
+    emptyTitle: '稍后再看是空的',
+    emptyDescription: '在视频页点「稍后再看」，视频就会出现在这里。',
+    loginTitle: '还没有登录',
+    loginDescription: '登录后可以看到你的稍后再看列表。',
+    errorTitle: '稍后再看加载失败',
+    errorDescription: '加载失败：{reason}',
+    retry: '重试',
+    current: '正在播放',
+    views: '{count} 播放',
+    progressPercent: '已看 {percent}%',
+    progressDone: '已看完',
+    itemAria: '打开视频：{title}',
+  },
   sortLatest: '按时间',
   total: '{count} 条评论',
   loadingMore: '加载中…',
@@ -273,6 +352,37 @@ const CMN_TW: CommentDrawnMessages = {
     viewCount: '{count} 次播放',
     current: '正在播放',
     episodeAria: '播放合集影片：{title}',
+  },
+  watchLater: {
+    tab: '稍後再看',
+    title: '稍後再看',
+    count: '共 {count} 部影片',
+    refresh: '重新載入',
+    refreshing: '重新載入中…',
+    refreshFailed: '重新載入失敗，請稍後再試',
+    clear: '清空',
+    clearConfirm: '確定清空稍後再看？清空後無法復原。',
+    clearConfirmYes: '清空',
+    clearConfirmNo: '取消',
+    cleared: '稍後再看已清空',
+    clearFailed: '清空失敗，列表已復原',
+    remove: '移除',
+    removeAria: '從稍後再看移除：{title}',
+    removed: '已從稍後再看移除',
+    removeFailed: '移除失敗，已復原',
+    loading: '載入中…',
+    emptyTitle: '稍後再看是空的',
+    emptyDescription: '在影片頁點「稍後再看」，影片就會出現在這裡。',
+    loginTitle: '還沒有登入',
+    loginDescription: '登入後可以看到你的稍後再看列表。',
+    errorTitle: '稍後再看載入失敗',
+    errorDescription: '載入失敗：{reason}',
+    retry: '重試',
+    current: '正在播放',
+    views: '{count} 次播放',
+    progressPercent: '已看 {percent}%',
+    progressDone: '已看完',
+    itemAria: '開啟影片：{title}',
   },
   sortLatest: '按時間',
   total: '{count} 則留言',
@@ -358,6 +468,37 @@ const JYUT: CommentDrawnMessages = {
     current: '播緊呢條',
     episodeAria: '播合集條片：{title}',
   },
+  watchLater: {
+    tab: '遲啲睇',
+    title: '遲啲睇',
+    count: '一共 {count} 條片',
+    refresh: '再載入',
+    refreshing: '再載入緊…',
+    refreshFailed: '再載入失敗，遲啲再試',
+    clear: '清空',
+    clearConfirm: '真係清空「遲啲睇」？清空咗就冇得返轉頭。',
+    clearConfirmYes: '清空',
+    clearConfirmNo: '唔好',
+    cleared: '「遲啲睇」已經清空',
+    clearFailed: '清空失敗，已經還原返個列表',
+    remove: '移走',
+    removeAria: '由「遲啲睇」移走：{title}',
+    removed: '已經由「遲啲睇」移走',
+    removeFailed: '移走失敗，已經還原',
+    loading: '載入緊…',
+    emptyTitle: '「遲啲睇」係空嘅',
+    emptyDescription: '喺影片頁撳「遲啲睇」，條片就會出現喺呢度。',
+    loginTitle: '仲未登入',
+    loginDescription: '登入咗就見到你嘅「遲啲睇」清單。',
+    errorTitle: '「遲啲睇」載入失敗',
+    errorDescription: '載入失敗：{reason}',
+    retry: '再試一次',
+    current: '播緊呢條',
+    views: '{count} 次播放',
+    progressPercent: '睇咗 {percent}%',
+    progressDone: '睇完喇',
+    itemAria: '開影片：{title}',
+  },
   sortLatest: '按時間',
   total: '{count} 條留言',
   loadingMore: '載入緊…',
@@ -436,6 +577,37 @@ const EN: CommentDrawnMessages = {
     viewCount: '{count} views',
     current: 'Now playing',
     episodeAria: 'Play collection video: {title}',
+  },
+  watchLater: {
+    tab: 'Watch later',
+    title: 'Watch later',
+    count: '{count} videos',
+    refresh: 'Refresh',
+    refreshing: 'Refreshing…',
+    refreshFailed: 'Failed to refresh, please try again',
+    clear: 'Clear',
+    clearConfirm: 'Clear your Watch later? This cannot be undone.',
+    clearConfirmYes: 'Clear',
+    clearConfirmNo: 'Cancel',
+    cleared: 'Watch later cleared',
+    clearFailed: 'Failed to clear, list restored',
+    remove: 'Remove',
+    removeAria: 'Remove from Watch later: {title}',
+    removed: 'Removed from Watch later',
+    removeFailed: 'Failed to remove, restored',
+    loading: 'Loading…',
+    emptyTitle: 'Your Watch later is empty',
+    emptyDescription: 'Videos you save with “Watch later” will show up here.',
+    loginTitle: 'Not signed in',
+    loginDescription: 'Sign in to see your Watch later list.',
+    errorTitle: 'Failed to load Watch later',
+    errorDescription: 'Failed to load: {reason}',
+    retry: 'Retry',
+    current: 'Now playing',
+    views: '{count} views',
+    progressPercent: '{percent}% watched',
+    progressDone: 'Watched',
+    itemAria: 'Open video: {title}',
   },
   sortLatest: 'Newest',
   total: '{count} comments',

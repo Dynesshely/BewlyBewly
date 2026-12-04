@@ -53,6 +53,7 @@ import { clearFixedLayout, setupFixedLayout, syncFixedLayout } from './fixedLayo
 import { setupInfoBar, syncInfoBar } from './infoBar'
 import { setupVideoFit } from './layout'
 import { syncPlayerScreenMode, teardownPlayerScreenMode } from './playerMode'
+import { clearPlaylistPageAdaptation, syncPlaylistPageAdaptation } from './playlistPage'
 import selectionPanelCss from './playlistPanel.shadow.scss?inline'
 import { bindRailHost, railState, syncRecommendRail, teardownRecommendRail } from './recommendRail'
 import { setupShortcuts } from './shortcuts'
@@ -566,6 +567,12 @@ function unmount(): void {
     disposeComments()
     disposeComments = null
   }
+  // 第 172 轮：先拆评论区搬运（它会用别名找右列），再摘别名，顺序不能反
+  if (disposeCommentColumn) {
+    disposeCommentColumn()
+    disposeCommentColumn = null
+  }
+  clearPlaylistPageAdaptation()
   // 第 110 轮：自绘评论区（接口版）卸载并还原原生列表样式
   teardownCommentDrawn()
   // 第 33 轮 wrap 版本：简介按钮被移进 #bewly-toolbar-actions wrapper，
@@ -574,10 +581,6 @@ function unmount(): void {
   teardownToolbarActions()
   teardownPlayerScreenMode()
   teardownDescPopover()
-  if (disposeCommentColumn) {
-    disposeCommentColumn()
-    disposeCommentColumn = null
-  }
   if (disposeFixedLayout) {
     disposeFixedLayout()
     disposeFixedLayout = null
@@ -686,6 +689,8 @@ function sync(): void {
   // iframe 内只保留「不写布局」的增强（评论折叠按钮 / 只看 UP / 登录入口），
   // 其余固定布局、轨道、工具栏、播放器模式一律不写入。
   if (viewportDegraded) {
+    // 第 172 轮：降级路径同样需要别名（评论区搬运在下面会用到右列锚点）
+    safeSync('syncPlaylistPageAdaptation', syncPlaylistPageAdaptation)
     safeSync('syncComments', syncComments)
     // 第 123 轮：**降级路径也要同步评论区搬运**。
     // 原来这里直接 return，导致下面第 780 行的 syncCommentColumn 永远不执行 ——
@@ -735,6 +740,12 @@ function sync(): void {
   const railVisible = Boolean(railState.placement && railState.cards.length)
   if (ui.recommendRailVisible !== railVisible)
     ui.recommendRailVisible = railVisible
+
+  // 第 172 轮：播放列表型页面（/list/watchlater、/list/ml…）用的是
+  // `.playlist-container--left/right` 而不是 `.left-container / .right-container`。
+  // 这里先补别名 class（幂等、不搬节点），让下面的 fixedLayout / commentColumn /
+  // 页面级 CSS 全部照常命中。**必须在布局与评论列同步之前**。
+  safeSync('syncPlaylistPageAdaptation', syncPlaylistPageAdaptation)
 
   // 第 78 轮阶段 1 + 第 79 轮 2a/2b：自绘块必须在布局之前同步
   // （隐藏原生节点会改变左列块高度实测；UP 卡在评论列内，不影响 dock 预算但保持一致顺序）

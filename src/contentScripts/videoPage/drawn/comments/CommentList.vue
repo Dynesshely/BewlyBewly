@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { SeasonData } from '../season/types'
+import type { WatchLaterData, WatchLaterStatus } from '../watchLater/types'
 import type { DanmakuItem } from './danmakuList'
 /**
  * 自绘评论列表容器（第 110 轮）。
@@ -49,6 +50,8 @@ import type { CommentItem, CommentSort } from './types'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { currentBvidFromLocation, loadSeason } from '../season/api'
 import SeasonPanel from '../season/SeasonPanel.vue'
+import { clearAllWatchLater, clearWatchLaterCache, deleteWatchLater, loadWatchLater, markCurrentWatchLater, removeFromWatchLaterCache } from '../watchLater/api'
+import WatchLaterPanel from '../watchLater/WatchLaterPanel.vue'
 import CommentComposer from './CommentComposer.vue'
 import CommentThread from './CommentThread.vue'
 import {
@@ -106,12 +109,13 @@ const onlyUp = ref(false)
  * `videoPage.scss` 里的「压平」规则收掉高度。
  */
 /**
- * 主面板三选一（第 170 轮新增 `'season'`）。
+ * 主面板四选一（第 170 轮新增 `'season'`，第 172 轮新增 `'watchLater'`）。
  *
  * `'season'` 只在**当前视频属于某个 UP 主合集**时才有对应 tab；
- * 没有合集时面板结构完全与第 158 轮一致（两个 tab），不影响任何既有逻辑。
+ * `'watchLater'` 则**恒出现**（普通视频页与 /list/watchlater/ 都有），
+ * 未登录 / 接口失败时在面板里显示空态文案，而不是隐藏 tab。
  */
-type MainPanel = 'comments' | 'danmaku' | 'season'
+type MainPanel = 'comments' | 'danmaku' | 'season' | 'watchLater'
 const PANEL_STORAGE_KEY = 'bewly-comment-panel'
 const panel = ref<MainPanel>((() => {
   try {
@@ -187,6 +191,110 @@ async function ensureSeason(): Promise<void> {
   }
 }
 
+// ======================= 稍后再看分页（第 172 轮） =======================
+//
+// 与评论 / 弹幕 / 合集同级。区别在于这个 tab **恒出现**：普通视频页与
+// /list/watchlater/ 都要有；未登录 / 接口失败时面板里显示空态文案，不隐藏 tab。
+// 数据 / 归一化 / 格式化全部在 ../watchLater/，本组件负责「懒加载一次 → 乐观更新 → 失败回滚」。
+
+/** 归一化后的列表；null = 还没加载过 / 首次加载失败 */
+const watchLater = ref<WatchLaterData | null>(null)
+/** 状态机：idle 未开始、loading 请求中、ready 有数据、empty 0 条、login 未登录、error 失败 */
+const watchLaterStatus = ref<WatchLaterStatus>('idle')
+/** 失败原因（error / login 空态副文案） */
+const watchLaterReason = ref('')
+/** 刷新中（按钮禁用 + 文案切换） */
+const watchLaterRefreshing = ref(false)
+/** 是否已经切到过这个 tab：首次切过去才挂载面板（懒加载，不在挂载时就发请求） */
+const watchLaterOpened = ref(false)
+
+/**
+ * 拉一次稍后再看（懒加载入口）。
+ *
+ * 只在 idle 时真正请求（api.ts 里还有 60s 结果缓存做第二道保险）；
+ * 已经加载成功 / 空的 tab 再切回来**不会重复请求**，要重拉是刷新按钮（force）。
+ */
+async function ensureWatchLater(options: { force?: boolean } = {}): Promise<void> {
+  if (watchLaterStatus.value === 'loading')
+    return
+  const force = options.force === true
+  if (!force && watchLaterStatus.value !== 'idle')
+    return
+  watchLaterStatus.value = 'loading'
+  watchLaterReason.value = ''
+  if (force)
+    watchLaterRefreshing.value = true
+  try {
+    const result = await loadWatchLater({ force })
+    if (!result.ok) {
+      watchLaterReason.value = result.reason
+      if (watchLater.value?.items.length) {
+        // 刷新失败：保留旧列表，只 toast 提示（不把已经看到的列表清空）
+        watchLaterStatus.value = 'ready'
+        showLikeToast(t.value.watchLater.refreshFailed)
+      }
+      else {
+        watchLater.value = null
+        watchLaterStatus.value = result.kind === 'login'
+          ? 'login'
+          : 'error'
+      }
+      return
+    }
+    watchLater.value = result.data
+    watchLaterStatus.value = result.data.items.length ? 'ready' : 'empty'
+  }
+  finally {
+    watchLaterRefreshing.value = false
+  }
+}
+
+/** 刷新按钮：强制跳过缓存重拉 */
+function refreshWatchLater(): void {
+  void ensureWatchLater({ force: true })
+}
+
+/** 移除单条：乐观更新 + 失败回滚 + toast（需求：不弹确认） */
+async function removeWatchLater(aid: number): Promise<void> {
+  const snapshot = watchLater.value
+  if (!snapshot)
+    return
+  watchLater.value = {
+    total: Math.max(0, snapshot.total - 1),
+    items: snapshot.items.filter(item => item.aid !== aid),
+  }
+  if (!watchLater.value.items.length)
+    watchLaterStatus.value = 'empty'
+  const result = await deleteWatchLater(aid)
+  if (!result.ok) {
+    watchLater.value = snapshot
+    watchLaterStatus.value = 'ready'
+    showLikeToast(t.value.watchLater.removeFailed)
+    return
+  }
+  // 缓存同步移除，切走再切回不会又看到它
+  removeFromWatchLaterCache(aid)
+  showLikeToast(t.value.watchLater.removed)
+}
+
+/** 清空（面板里已经二次确认过）：乐观清空 + 失败回滚 + toast */
+async function clearWatchLaterItems(): Promise<void> {
+  const snapshot = watchLater.value
+  if (!snapshot?.items.length)
+    return
+  watchLater.value = { total: 0, items: [] }
+  watchLaterStatus.value = 'empty'
+  const result = await clearAllWatchLater()
+  if (!result.ok) {
+    watchLater.value = snapshot
+    watchLaterStatus.value = 'ready'
+    showLikeToast(t.value.watchLater.clearFailed)
+    return
+  }
+  clearWatchLaterCache()
+  showLikeToast(t.value.watchLater.cleared)
+}
+
 function switchPanel(next: MainPanel): void {
   panel.value = next
   try {
@@ -201,6 +309,11 @@ function switchPanel(next: MainPanel): void {
   // 第 170 轮：切回合集面板时重新对准当前视频（用户可能滚走 / 视口变矮了）
   if (next === 'season')
     void nextTick(() => seasonPanelRef.value?.revealCurrent())
+  // 第 172 轮：稍后再看懒加载 —— 第一次切过去才请求（之后切回来 ensure 会直接返回）
+  if (next === 'watchLater') {
+    watchLaterOpened.value = true
+    void ensureWatchLater()
+  }
 }
 
 /**
@@ -845,6 +958,9 @@ watch(() => props.aid, async () => {
   if (panel.value === 'season')
     switchPanel('comments')
   void ensureSeason()
+  // 第 172 轮：稍后再看列表与视频无关，但「当前视频」高亮必须跟着换（不重新请求）
+  if (watchLater.value)
+    watchLater.value = markCurrentWatchLater(watchLater.value)
   await loadPage(1)
 })
 
@@ -926,6 +1042,12 @@ defineExpose({
   getDanmakuStatus: () => danmakuStatus.value,
   /** 重新拉弹幕（跳过缓存） */
   reloadDanmaku: () => ensureDanmaku({ force: true }),
+  /** 第 172 轮：稍后再看分页的公开面（调试 / e2e 断言用） */
+  getWatchLater: () => watchLater.value,
+  getWatchLaterStatus: () => watchLaterStatus.value,
+  getWatchLaterReason: () => watchLaterReason.value,
+  reloadWatchLater: () => ensureWatchLater({ force: true }),
+  removeWatchLater: (aid: number) => removeWatchLater(aid),
   /** 第 170 轮：合集分页的公开面（调试 / e2e 断言用） */
   getSeason: () => season.value,
   hasSeason: () => hasSeason.value,
@@ -984,6 +1106,21 @@ defineExpose({
         @click="switchPanel('season')"
       >
         {{ t.season.tab }}
+      </button>
+      <!--
+        第 172 轮：稍后再看 tab **恒出现**（普通视频页 + /list/watchlater/）。
+        未登录 / 接口失败时面板里显示空态文案，不隐藏 tab。
+      -->
+      <button
+        type="button"
+        role="tab"
+        class="bcd-panel-tab"
+        :class="{ 'is-active': panel === 'watchLater' }"
+        :aria-selected="panel === 'watchLater'"
+        data-bcd-panel="watchLater"
+        @click="switchPanel('watchLater')"
+      >
+        {{ t.watchLater.tab }}
       </button>
     </div>
 
@@ -1323,6 +1460,27 @@ defineExpose({
       data-bcd-season-panel
     >
       <SeasonPanel ref="seasonPanelRef" :season="season" />
+    </div>
+
+    <!--
+      稍后再看面板（第 172 轮）：自绘列表，切第一次时懒加载，之后 v-show 保留状态。
+    -->
+    <div
+      v-if="watchLaterOpened"
+      v-show="panel === 'watchLater'"
+      class="bcd-watchlater-panel"
+      data-bcd-watchlater-panel
+    >
+      <WatchLaterPanel
+        :items="watchLater?.items ?? []"
+        :total="watchLater?.total ?? 0"
+        :status="watchLaterStatus"
+        :reason="watchLaterReason"
+        :refreshing="watchLaterRefreshing"
+        @refresh="refreshWatchLater"
+        @remove="removeWatchLater"
+        @clear="clearWatchLaterItems"
+      />
     </div>
 
     <!--
@@ -1856,6 +2014,16 @@ defineExpose({
 /* ===== 合集面板（第 170 轮） ===== */
 /* 只做「占满剩余高度 + 内部滚动」的容器；视觉全部在 SeasonPanel.vue 里 */
 .bcd-season-panel {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ===== 稍后再看面板（第 172 轮） ===== */
+/* 同上：容器只负责占满剩余高度 + 内部滚动，视觉全部在 WatchLaterPanel.vue 里 */
+.bcd-watchlater-panel {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;

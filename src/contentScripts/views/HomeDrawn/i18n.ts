@@ -50,6 +50,14 @@ export interface HomeDrawnMessages {
   continueProgress: string
   continuePrev: string
   continueNext: string
+  /** 顶部轨道的两个 chip tab + 收起/悬浮浮层 */
+  railTitle: string
+  railAria: string
+  railTabsAria: string
+  railWatchLaterHint: string
+  railWatchLaterAll: string
+  railContinueEmpty: string
+  railWatchLaterEmpty: string
   /** 诊断信息：接口无「到底」信号，靠上限停止 */
   reachedLimit: string
 }
@@ -85,6 +93,13 @@ const CMN_CN: HomeDrawnMessages = {
   continueProgress: '已看 {time}',
   continuePrev: '向前翻',
   continueNext: '向后翻',
+  railTitle: '接着看',
+  railAria: '继续观看与稍后再看',
+  railTabsAria: '视频来源',
+  railWatchLaterHint: '收藏起来的视频，得空再看',
+  railWatchLaterAll: '全部稍后再看',
+  railContinueEmpty: '还没有正在观看的视频',
+  railWatchLaterEmpty: '还没有稍后再看内容',
   reachedLimit: '已达到本次会话的加载上限，刷新推荐可重新开始',
 }
 
@@ -119,6 +134,13 @@ const CMN_TW: HomeDrawnMessages = {
   continueProgress: '已看 {time}',
   continuePrev: '往前翻',
   continueNext: '往後翻',
+  railTitle: '接著看',
+  railAria: '繼續觀看與稍後再看',
+  railTabsAria: '影片來源',
+  railWatchLaterHint: '收藏起來的影片，有空再看',
+  railWatchLaterAll: '全部稍後再看',
+  railContinueEmpty: '還沒有正在觀看的影片',
+  railWatchLaterEmpty: '還沒有稍後再看內容',
   reachedLimit: '已達到本次工作階段的載入上限，重新整理推薦可重新開始',
 }
 
@@ -164,6 +186,13 @@ const EN: HomeDrawnMessages = {
   continueProgress: '{time} watched',
   continuePrev: 'Scroll left',
   continueNext: 'Scroll right',
+  railTitle: 'Pick up',
+  railAria: 'Continue watching and watch later',
+  railTabsAria: 'Video source',
+  railWatchLaterHint: 'Saved to watch later',
+  railWatchLaterAll: 'All watch later',
+  railContinueEmpty: 'Nothing to continue watching yet',
+  railWatchLaterEmpty: 'No watch later videos yet',
   reachedLimit: 'Session load limit reached. Refresh the feed to start over',
 }
 

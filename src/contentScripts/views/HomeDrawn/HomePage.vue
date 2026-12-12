@@ -15,13 +15,11 @@
  *   3. 滚动位置记忆 —— 离开首页时记锚点卡片，回来时按锚点恢复（scrollMemory.ts）。
  */
 <script setup lang="ts">
-import type { ContinueWatchingItem } from './continueWatching'
 import type { HomeFeedItem } from './types'
 import { useBewlyApp } from '~/composables/useAppProvider'
 import ContinueWatching from './components/ContinueWatching.vue'
 import HomeFeed from './components/HomeFeed.vue'
 import { HOME_SIBLING_LINKS } from './constants'
-import { fetchContinueWatching } from './continueWatching'
 import { useHomeDrawnI18n } from './i18n'
 
 const props = defineProps<{
@@ -36,8 +34,21 @@ const feedRef = ref<InstanceType<typeof HomeFeed> | null>(null)
 const refreshing = ref<boolean>(false)
 const loadedCount = ref<number>(props.initialItems.length)
 
-/** 「继续观看」条目：辅助信息，异步加载，失败就整块不渲染 */
-const continueItems = ref<ContinueWatchingItem[]>([])
+/**
+ * 页面顶部 tab 行的实际高度。
+ *
+ * 顶部轨道滚动收起后是 sticky 的，要贴在 tab 行下方 —— 高度用 ResizeObserver 实测，
+ * 不写死（tab 行有 wrap / 窄屏换行 / 字号设置等多处会影响高度）。
+ */
+const headerRef = ref<HTMLElement | null>(null)
+const headerHeight = ref<number>(50)
+
+let headerObserver: ResizeObserver | null = null
+
+function updateHeaderHeight(value: number): void {
+  if (Number.isFinite(value) && value > 0)
+    headerHeight.value = value
+}
 
 /** 回到顶部按钮：滚过两屏才出现（与 views/Home 的阈值一致） */
 const TWO_SCREENS = 2
@@ -108,16 +119,26 @@ function handleCount(value: number) {
 onMounted(() => {
   bindShell()
   window.addEventListener('resize', updateViewportHeight)
-  // 不阻塞首页首屏：推荐流先渲染，这条辅助信息后到
-  void fetchContinueWatching().then((items) => {
-    continueItems.value = items
-  })
+  // 顶部 tab 行高度：sticky 紧凑条要靠它定位（初始 50px，量到后立刻修正）
+  if (headerRef.value) {
+    updateHeaderHeight(headerRef.value.getBoundingClientRect().height)
+    if (typeof ResizeObserver !== 'undefined') {
+      headerObserver = new ResizeObserver((entries) => {
+        const entry = entries[0]
+        if (entry)
+          updateHeaderHeight(entry.contentRect.height)
+      })
+      headerObserver.observe(headerRef.value)
+    }
+  }
 })
 
 watch(scrollbarRef, () => nextTick(bindShell))
 
 onBeforeUnmount(() => {
   window.removeEventListener('resize', updateViewportHeight)
+  headerObserver?.disconnect()
+  headerObserver = null
   if (shellEl)
     shellEl.removeEventListener('scroll', handleScroll)
   shellEl = null
@@ -130,7 +151,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="home-drawn-page">
-    <header class="home-drawn-header">
+    <header ref="headerRef" class="home-drawn-header">
       <div class="home-drawn-tabs" role="tablist" :aria-label="t.tabAria">
         <button
           class="home-drawn-tabs__tab is-active"
@@ -175,7 +196,10 @@ onBeforeUnmount(() => {
       </div>
     </header>
 
-    <ContinueWatching :items="continueItems" />
+    <ContinueWatching
+      :page-scroll-top="pageScrollTop"
+      :header-height="headerHeight"
+    />
 
     <HomeFeed
       ref="feedRef"

@@ -153,6 +153,32 @@ const HIDDEN_CSS = `
 #biliMainHeader[${HOME_DRAWN_HIDDEN_ATTR}] {
   display: none !important;
 }
+
+/*
+ * ⚠️ 第 174 轮（首页右侧两个滚动条）：**只隐藏旧首页滚动容器的滚动条本身**，
+ * 绝不改它的 scrollHeight / overflow。
+ *
+ * 真机现象：首页右侧同时出现两条滚动条 ——
+ *   · 外层 .bewly-home-shell（自绘覆盖层的滚动容器，thin，10px）；
+ *   · #bewly shadow root 里 .bewly-scroll-container（旧首页的滚动容器，6px OS 滚动条）。
+ * 旧首页被占位高度撑着（100vh + 8px，见上面 haveScrollbar() 的注释），
+ * 它自己仍然「可滚动」，于是照样画出滚动条 —— 但它整块是 visibility: hidden 的，
+ * 这条滚动条没有任何用途，只是和自绘的那条重叠成「双滚动条」。
+ *
+ * 为什么只能用 scrollbar-width / ::-webkit-scrollbar：这两条只影响滚动条绘制，
+ * **不改变 scrollHeight / clientHeight**，所以 haveScrollbar()（读 scrollHeight > innerHeight）
+ * 仍然为 true，不会重新点燃旧首页的自动补页循环。改成 overflow:hidden 就会。
+ *
+ * 这份样式随 HIDDEN_CSS 一起在卸载时移除，离开首页后其它 dock 页的滚动条照常显示。
+ */
+.bewly-scroll-container {
+  scrollbar-width: none !important;
+}
+
+.bewly-scroll-container::-webkit-scrollbar {
+  width: 0 !important;
+  height: 0 !important;
+}
 `
 
 function getBewlyShadowRoot(): ShadowRoot | null {

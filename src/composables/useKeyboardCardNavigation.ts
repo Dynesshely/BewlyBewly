@@ -137,6 +137,8 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
   const { t } = useI18n()
   let activeIndex = 0
   let wheelAccum = 0
+  let viewportFollowFrame: number | null = null
+  let restoreTimers: number[] = []
   let observer: MutationObserver | undefined
   let shadowRootEl: ShadowRoot | null = null
 
@@ -751,7 +753,9 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
       return
     try {
       const vpRect = instance.elements().viewport.getBoundingClientRect()
-      const visible = cards.filter(card => card.style.display !== 'none').find((card) => {
+      const visible = cards.find((card) => {
+        if (card.style.display === 'none')
+          return false
         const rect = card.getBoundingClientRect()
         return rect.bottom > vpRect.top + 96 && rect.top < vpRect.bottom - 32
       })
@@ -791,7 +795,13 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
       return
     // 模式二：不接管滚轮，页面正常滚动，高亮跟随视口内卡片
     if (!settings.value.keyboardNavLockScroll) {
-      requestAnimationFrame(followActiveToViewport)
+      if (viewportFollowFrame === null) {
+        viewportFollowFrame = requestAnimationFrame(() => {
+          viewportFollowFrame = null
+          if (settings.value.keyboardNavEnabled && !settings.value.keyboardNavLockScroll)
+            followActiveToViewport()
+        })
+      }
       return
     }
     if (isEditableTarget(event.target))
@@ -912,8 +922,7 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
     // capture 阶段接管，先于 OverlayScrollbars 内部的 wheel 处理
     document.addEventListener('wheel', handleWheel, { capture: true, passive: false })
     // 从播放页返回后恢复滚动位置与高亮卡片
-    setTimeout(restoreNavigationState, 600)
-    setTimeout(restoreNavigationState, 1500)
+    restoreTimers = [600, 1500].map(delay => window.setTimeout(restoreNavigationState, delay))
 
     if (shadowRootEl) {
       observer = new MutationObserver(() => ensureActive())
@@ -931,6 +940,9 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
     window.removeEventListener('keydown', handleKeydown)
     window.removeEventListener('pagehide', saveNavigationState)
     document.removeEventListener('wheel', handleWheel, { capture: true })
+    if (viewportFollowFrame !== null)
+      cancelAnimationFrame(viewportFollowFrame)
+    restoreTimers.forEach(timer => window.clearTimeout(timer))
     observer?.disconnect()
     shadowRootEl?.querySelectorAll(ACTIVE_ATTR).forEach(el => el.removeAttribute(ACTIVE_ATTR))
   })

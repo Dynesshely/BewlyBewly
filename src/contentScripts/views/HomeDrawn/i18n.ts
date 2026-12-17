@@ -12,9 +12,8 @@ import { settings } from '~/logic'
 import { getModuleMessages, resolveModuleLocale } from '~/utils/moduleI18n'
 
 export interface HomeDrawnMessages {
-  /** tab 行 */
+  /** 推荐流标题 */
   tabRecommend: string
-  tabAria: string
   /** 刷新推荐按钮 */
   refresh: string
   refreshHint: string
@@ -64,7 +63,6 @@ export interface HomeDrawnMessages {
 
 const CMN_CN: HomeDrawnMessages = {
   tabRecommend: '推荐',
-  tabAria: '首页分区',
   refresh: '刷新推荐',
   refreshHint: '重新拉取第一页推荐（会把滚动位置重置到顶部）',
   refreshing: '正在刷新…',
@@ -105,7 +103,6 @@ const CMN_CN: HomeDrawnMessages = {
 
 const CMN_TW: HomeDrawnMessages = {
   tabRecommend: '推薦',
-  tabAria: '首頁分區',
   refresh: '重新整理推薦',
   refreshHint: '重新拉取第一頁推薦（會把捲動位置重設到頂部）',
   refreshing: '正在重新整理…',
@@ -157,7 +154,6 @@ const JYUT: HomeDrawnMessages = {
 
 const EN: HomeDrawnMessages = {
   tabRecommend: 'Recommended',
-  tabAria: 'Home sections',
   refresh: 'Refresh feed',
   refreshHint: 'Fetch page 1 again (scrolls back to the top)',
   refreshing: 'Refreshing…',

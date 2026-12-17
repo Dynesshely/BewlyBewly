@@ -31,10 +31,10 @@ import {
   saveHomeDrawnScroll,
   takeHomeDrawnScroll,
 } from '../scrollMemory'
-import { appendItems, hasMorePages, nextFreshIdx, toVideoCard, videoKey } from '../utils'
+import { hasMorePages, nextFreshIdx, toVideoCard, videoKey } from '../utils'
 
 const props = defineProps<{
-  /** mount.ts 预取的前两页（已过滤广告） */
+  /** mount.ts 预取的第一页（已过滤广告） */
   initial: HomeFeedItem[]
   /** 预取结束时已经取到的 fresh_idx（下一页 = +1） */
   initialFreshIdx: number
@@ -53,157 +53,131 @@ const SENTINEL_MARGIN = '600px'
 /** 首屏自动补页的次数上限（安全阀：容器高度算不出来时不至于无限请求） */
 const AUTO_FILL_LIMIT = 4
 
-const items = ref<HomeFeedItem[]>([...props.initial])
+function toCard(item: HomeFeedItem) {
+  return {
+    key: videoKey(item),
+    video: toVideoCard(item),
+  }
+}
+
+// 卡片数据只在进入列表时转换；追加时保留已有卡片的 props 引用。
+const cards = shallowRef(props.initial.map(toCard))
 /** 已加载到的 fresh_idx（下一页 = +1） */
 const freshIdx = ref<number>(props.initialFreshIdx)
-const isLoading = ref<boolean>(false)
+type LoadMode = 'append' | 'refresh'
+const loading = ref<LoadMode | null>(null)
+const isLoading = computed(() => loading.value !== null)
+const refreshing = computed(() => loading.value === 'refresh')
 const noMore = ref<boolean>(!hasMorePages(props.initialFreshIdx, props.initial.length))
-const errorMessage = ref<string>('')
-const autoFillAttempts = ref<number>(0)
+const appendError = ref('')
+const refreshError = ref('')
+let autoFillAttempts = 0
+let requestId = 0
 
 const sentinelRef = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
 /** 进行中的滚动恢复清理函数 */
 let cancelRestore: (() => void) | null = null
-/** 滚动节流定时器（保存锚点用） */
-let saveTimer: number | null = null
-
-/**
- * 卡片数据：接口条目 → VideoCard 结构。
- *
- * 直播卡片传 `show-watcher-later=false`：直播没有「稍后再看」语义，
- * 而 VideoCard 的悬停操作条默认会渲染那个按钮 —— 点了只会 toast 失败（resolvable aid 为 null）。
- */
-const cards = computed(() => items.value.map(item => ({
-  key: videoKey(item),
-  video: toVideoCard(item),
-})))
 
 const moreButtonVisible = computed(() =>
-  cards.value.length > 0 && !noMore.value && !isLoading.value && !errorMessage.value,
+  cards.value.length > 0 && !noMore.value && !isLoading.value && !appendError.value,
 )
 
-watch(() => items.value.length, () => emit('count', items.value.length), { immediate: true })
+watch(() => cards.value.length, count => emit('count', count), { immediate: true })
 
-async function loadMore() {
-  // errorMessage 非空时不自动重试：否则错误态下哨兵每次进入视口都会再打一次请求，
-  // 变成无限重试洪流。重试只走「加载更多 / 重试」按钮（它们会先清空 errorMessage）。
-  if (isLoading.value || noMore.value || errorMessage.value)
-    return
-
-  isLoading.value = true
+async function loadPage(mode: LoadMode) {
+  const request = ++requestId
+  const replacing = mode === 'refresh'
+  const errorState = replacing ? refreshError : appendError
+  loading.value = mode
+  errorState.value = ''
   try {
-    const next = nextFreshIdx(freshIdx.value)
-    const page = await fetchHomeFeed(next)
-    const merged = appendItems(items.value, page.items)
-    // 合并后没有新增（接口回的都是已展示过的）也视为「到底」，避免同一批内容反复拉
-    const added = merged.length - items.value.length
-    items.value = merged
-    freshIdx.value = next
-    errorMessage.value = ''
-    noMore.value = !hasMorePages(next, page.items.length) || added === 0
-  }
-  catch (error) {
-    errorMessage.value = error instanceof Error
-      ? error.message
-      : String(error)
-  }
-  finally {
-    isLoading.value = false
-  }
+    const page = await fetchHomeFeed(replacing
+      ? 1
+      : nextFreshIdx(freshIdx.value))
+    if (request !== requestId)
+      return
 
-  // 首屏 / 补页没填满一屏时继续补，避免「到底了但没内容」。
-  // autoFillAttempts 是安全阀（人工滚动触发的那条路径不受它限制）。
-  if (!noMore.value && !errorMessage.value && !isLoading.value && autoFillAttempts.value < AUTO_FILL_LIMIT) {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      await loadMore()
+    const previous = replacing
+      ? []
+      : cards.value
+    const seen = new Set(previous.map(card => card.key))
+    const added = page.items.filter(item => !seen.has(videoKey(item))).map(toCard)
+    if (replacing || added.length > 0) {
+      cards.value = [
+        ...previous,
+        ...added,
+      ]
     }
-  }
-}
-
-/** 追加失败的重试：保留已有列表，只重试下一页 */
-function retryNext() {
-  errorMessage.value = ''
-  void loadMore()
-}
-
-/**
- * 整页重置并重拉第 1 页（顶部「刷新推荐」按钮走它）。
- *
- * 刷新是「重新开始」：列表清空 → 出现骨架 → 拉 fresh_idx=1，并回到顶部。
- */
-async function reload() {
-  items.value = []
-  freshIdx.value = 0
-  noMore.value = false
-  errorMessage.value = ''
-  autoFillAttempts.value = 0
-  isLoading.value = true
-
-  const shell = scrollbarRef.value as HTMLElement | null
-  if (shell)
-    shell.scrollTop = 0
-
-  try {
-    const page = await fetchHomeFeed(1)
-    items.value = page.items
     freshIdx.value = page.freshIdx
-    noMore.value = !hasMorePages(page.freshIdx, page.items.length)
-  }
-  catch (error) {
-    errorMessage.value = error instanceof Error
-      ? error.message
-      : String(error)
-  }
-  finally {
-    isLoading.value = false
-  }
+    noMore.value = !hasMorePages(page.freshIdx, added.length)
 
-  if (!noMore.value && !errorMessage.value && !isLoading.value) {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      await loadMore()
+    if (replacing) {
+      appendError.value = ''
+      autoFillAttempts = 0
+      const shell = scrollbarRef.value
+      if (shell)
+        shell.scrollTop = 0
     }
   }
+  catch (error) {
+    if (request === requestId) {
+      errorState.value = (error instanceof Error
+        ? error.message
+        : String(error)) || t.value.errorTitle
+    }
+  }
+  finally {
+    if (request === requestId)
+      loading.value = null
+  }
+  if (request === requestId && !errorState.value)
+    void fillFirstScreen()
 }
 
-/** 节流保存滚动锚点（200ms，够用且不抖） */
-function scheduleSave() {
-  if (saveTimer !== null)
+function loadMore() {
+  if (isLoading.value || noMore.value || appendError.value)
     return
-  saveTimer = window.setTimeout(() => {
-    saveTimer = null
-    saveHomeDrawnScroll(scrollbarRef.value as HTMLElement | null)
-  }, 200)
+  return loadPage('append')
+}
+
+function retryNext() {
+  if (!isLoading.value && appendError.value)
+    void loadPage('append')
+}
+
+/** 刷新成功才替换列表、回到顶部；旧的分页响应不再写入状态。 */
+function reload() {
+  if (refreshing.value)
+    return
+  cancelRestore?.()
+  return loadPage('refresh')
 }
 
 /** 首屏不足一屏时补页 */
 async function fillFirstScreen() {
+  if (isLoading.value || noMore.value || appendError.value || autoFillAttempts >= AUTO_FILL_LIMIT)
+    return
+  const request = requestId
   const scrollable = await haveScrollbar()
-  if (!scrollable) {
-    autoFillAttempts.value += 1
-    await loadMore()
+  if (!scrollable && request === requestId) {
+    autoFillAttempts += 1
+    void loadMore()
   }
 }
 
-onMounted(async () => {
-  const shell = scrollbarRef.value as HTMLElement | null
-  if (shell)
-    shell.addEventListener('scroll', scheduleSave, { passive: true })
+onMounted(() => {
+  const shell = scrollbarRef.value
 
-  // 恢复上次离开时的位置（切走再回来）：必须等卡片渲染出来才有锚点可查，
-  // 所以放到 nextTick 之后，并交给 scrollMemory 自己做重试。
-  // takeHomeDrawnScroll 会消费掉记录（同一次停留只恢复一次），所以这里不用再判空。
   const anchor = takeHomeDrawnScroll()
   if (anchor) {
-    await nextTick()
-    cancelRestore = restoreHomeDrawnScroll(anchor, () => scrollbarRef.value as HTMLElement | null)
+    cancelRestore = restoreHomeDrawnScroll(anchor, () => scrollbarRef.value)
+    // 以前首屏预取了两页。锚点可能在第二页，按需补取以保留恢复路径。
+    if (!cards.value.some(card => card.key === anchor.key) && anchor.top > 0)
+      void loadMore()
   }
   else {
-    await fillFirstScreen()
+    void fillFirstScreen()
   }
 
   if (typeof IntersectionObserver === 'undefined')
@@ -220,19 +194,11 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  requestId += 1
   observer?.disconnect()
-  observer = null
   cancelRestore?.()
-  cancelRestore = null
-  const shell = scrollbarRef.value as HTMLElement | null
-  if (shell)
-    shell.removeEventListener('scroll', scheduleSave)
-  if (saveTimer !== null) {
-    window.clearTimeout(saveTimer)
-    saveTimer = null
-  }
-  // 离开页面（切到视频页 / Dock 其它页）时记一下位置，回来能接上
-  saveHomeDrawnScroll(shell)
+  // 只有卸载后才会消费锚点，滚动时不必反复扫描卡片或写存储。
+  saveHomeDrawnScroll(scrollbarRef.value)
 })
 
 useListPageActions({
@@ -242,11 +208,11 @@ useListPageActions({
   refresh: () => reload(),
 })
 
-defineExpose({ reload, loadMore })
+defineExpose({ reload, refreshing, refreshError })
 </script>
 
 <template>
-  <section class="home-drawn-feed">
+  <section class="home-drawn-feed" aria-labelledby="home-drawn-title" :aria-busy="isLoading">
     <div v-if="cards.length" class="home-drawn-grid">
       <div
         v-for="card in cards"
@@ -263,15 +229,15 @@ defineExpose({ reload, loadMore })
       </div>
     </div>
 
-    <!-- 首屏骨架（mount.ts 已预取前两页，正常看不到；刷新后短暂出现） -->
+    <!-- 首次挂载已有卡片；只有从空态重试时需要骨架。 -->
     <div v-else-if="isLoading" class="home-drawn-grid" aria-hidden="true">
       <VideoCardSkeleton v-for="index in HOME_SKELETON_COUNT" :key="index" />
     </div>
 
     <ErrorState
-      v-else-if="errorMessage"
+      v-else-if="refreshError"
       :title="t.errorTitle"
-      :message="errorMessage"
+      :message="refreshError"
       :retry-label="t.retry"
       @retry="reload()"
     >
@@ -283,8 +249,8 @@ defineExpose({ reload, loadMore })
     <EmptyState v-else :title="t.emptyTitle" :description="t.emptyDescription" />
 
     <!-- 追加失败的提示 + 重试（保留已有列表） -->
-    <p v-if="cards.length && errorMessage" class="home-drawn-feed__error" role="alert">
-      {{ errorMessage }}
+    <p v-if="cards.length && appendError" class="home-drawn-feed__error" role="alert">
+      {{ appendError }}
       <button class="home-drawn-feed__retry" type="button" @click="retryNext">
         {{ t.retry }}
       </button>
@@ -293,7 +259,7 @@ defineExpose({ reload, loadMore })
     <!-- 哨兵：无限滚动的触发点 -->
     <div ref="sentinelRef" class="home-drawn-feed__sentinel" aria-hidden="true" />
 
-    <p v-if="isLoading && cards.length" class="home-drawn-feed__status" role="status">
+    <p v-if="loading === 'append' && cards.length" class="home-drawn-feed__status" role="status">
       {{ t.loading }}
     </p>
 

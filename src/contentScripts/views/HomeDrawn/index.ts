@@ -41,7 +41,7 @@ export {
   HOME_SKELETON_COUNT,
   HOME_VIDEO_BASE_URL,
 } from './constants'
-export { fetchHomeFeed, prefetchHomeFeed } from './fetcher'
+export { fetchHomeFeed } from './fetcher'
 export {
   isHomeDrawnPageMounted,
   setupHomeDrawnPage,

@@ -32,10 +32,10 @@ import {
   HOME_PAGE_SIZE,
   HOME_REQUEST_MIN_GAP,
 } from './constants'
-import { nextFreshIdx, normalizePageItems } from './utils'
+import { normalizePageItems } from './utils'
 
-/** 上一次请求的发起时间（串行闸门用） */
-let lastRequestAt = 0
+/** 下一个尚未被预订的请求时段 */
+let nextRequestAt = 0
 
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => window.setTimeout(resolve, ms))
@@ -43,10 +43,9 @@ function sleep(ms: number): Promise<void> {
 
 /** 等够最小请求间隔再发请求 */
 async function waitForRequestSlot(): Promise<void> {
-  const elapsed = Date.now() - lastRequestAt
-  if (elapsed < HOME_REQUEST_MIN_GAP)
-    await sleep(HOME_REQUEST_MIN_GAP - elapsed)
-  lastRequestAt = Date.now()
+  while (Date.now() < nextRequestAt)
+    await sleep(nextRequestAt - Date.now())
+  nextRequestAt = Date.now() + HOME_REQUEST_MIN_GAP
 }
 
 /** 组装参数（`fresh_idx` / `fresh_idx_1h` 同步递增，真机原生就是这样翻页） */
@@ -80,43 +79,5 @@ export async function fetchHomeFeed(freshIdx: number, ps: number = HOME_PAGE_SIZ
     items: normalizePageItems(rawItems),
     freshIdx,
     rawCount: rawItems.length,
-  }
-}
-
-/**
- * 预取首屏：拉第 1 页，**内容不足一屏时自动补 1 页**。
- *
- * 为什么需要补：`ps=12` 里恒有约 2 条广告，过滤后首屏只有 10 张卡；
- * 大屏（5 列 × 2 行 = 10）刚好铺满，更宽的屏会露白。
- * 这里最多补 1 页（合计 ≤ 24 条原始 / ≤ 20 张卡），再多就交给页面的
- * 「首屏不足一屏自动补」逻辑，避免预取阶段拖慢接管。
- *
- * 返回值给 mount.ts：成功才接管，失败返回 null（此时**还没有动过任何原生 DOM**）。
- */
-export async function prefetchHomeFeed(): Promise<HomeFeedPage | null> {
-  const first = await fetchHomeFeed(1)
-  if (first.items.length === 0)
-    return first
-
-  try {
-    const second = await fetchHomeFeed(nextFreshIdx(first.freshIdx))
-    const merged: HomeFeedItem[] = [...first.items]
-    const seen = new Set(merged.map(item => item.bvid || String(item.id)))
-    for (const item of second.items) {
-      const key = item.bvid || String(item.id)
-      if (seen.has(key))
-        continue
-      seen.add(key)
-      merged.push(item)
-    }
-    return {
-      items: merged,
-      freshIdx: second.freshIdx,
-      rawCount: first.rawCount + second.rawCount,
-    }
-  }
-  catch {
-    // 第 2 页失败不影响接管：第 1 页有内容就够了
-    return first
   }
 }

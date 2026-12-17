@@ -70,7 +70,7 @@ import {
   HOME_DRAWN_PENDING_ATTR,
   HOME_DRAWN_ROOT_ID,
 } from './constants'
-import { prefetchHomeFeed } from './fetcher'
+import { fetchHomeFeed } from './fetcher'
 import HomePage from './HomePage.vue'
 import homeCss from './styles/home-drawn.scss?inline'
 import { isHomeDrawnPath } from './utils'
@@ -384,8 +384,8 @@ function installInterceptors(host: HTMLElement): () => void {
 /** 预取结果：拿不到可展示条目就返回 null（= 不接管） */
 async function prefetch(): Promise<{ items: HomeFeedItem[], freshIdx: number } | null> {
   try {
-    const page = await prefetchHomeFeed()
-    if (!page || page.items.length === 0) {
+    const page = await fetchHomeFeed(1)
+    if (page.items.length === 0) {
       console.warn('[bewly] home drawn: feed returned no renderable item, fallback to native')
       return null
     }

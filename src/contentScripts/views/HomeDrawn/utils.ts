@@ -192,7 +192,7 @@ export function toVideoCard(item: HomeFeedItem): Video {
   }
 }
 
-/** 一页原始条目 → 可展示的卡片数据（过滤广告 / 无内容条目） */
+/** 一页原始条目 → 可展示且键唯一的卡片数据 */
 export function normalizePageItems(items: HomeFeedItem[]): HomeFeedItem[] {
-  return items.filter(isRenderableItem)
+  return appendItems([], items.filter(isRenderableItem))
 }

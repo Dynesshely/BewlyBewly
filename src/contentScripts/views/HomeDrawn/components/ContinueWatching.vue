@@ -14,14 +14,14 @@
  *
  * # 懒加载
  *
- * 只加载当前选中的 tab；切到另一个时才请求，且每个来源**整个会话只请求一次**
+ * 轨道可见时才加载选中的 tab，且每个来源在这次挂载期间只请求一次
  * （`loadedByTab` 缓存 + `pendingLoads` 去重）。失败 / 未登录返回空数组，切空态。
  *
  * # 滚动收起 + 悬浮浮层（第 174 轮）
  *
- * - `pageScrollTop > 80` 时自动收成 44px 紧凑条（标题 + chip tabs + 展开/收起），
- *   紧凑条 `position: sticky` 贴在页面顶部 tab 行下方，滚走也能看到；
- * - 鼠标进入紧凑条 / 键盘聚焦其内部控件时，卡片区以 **`position: fixed` 浮层**
+ * - 首页滚动超过阈值时自动收成紧凑条（标题 + chip tabs + 展开/收起），
+ *   紧凑条 `position: sticky` 贴在页面顶部工具栏下方，滚走也能看到；
+ * - 鼠标进入紧凑条 / 键盘聚焦其内部控件时，卡片区在紧凑条下方以绝对定位浮层
  *   展开（阴影 + 圆角 + 高 z-index），**不推动下方内容**（紧凑条仍在文档流里占位）；
  * - 移出且无焦点 300ms 后收回；回到顶部（`scrollTop <= 80`）自动恢复常驻展开；
  * - 手动「收起」（localStorage `bewly-home-continue-collapsed`）优先级最高：
@@ -36,17 +36,15 @@
 import type { ContinueWatchingItem } from '../continueWatching'
 import type { HomeDrawnMessages } from '../i18n'
 import Picture from '~/components/Picture.vue'
-import { fetchContinueWatching, formatRailTime, resolveRailCoverUrl } from '../continueWatching'
+import { fetchContinueWatching, formatRailTime } from '../continueWatching'
 import { useHomeDrawnI18n } from '../i18n'
 import { fetchWatchLaterRail, WATCH_LATER_LIST_URL } from '../watchLaterRail'
 
 const props = withDefaults(defineProps<{
-  /** 首页滚动容器的 scrollTop（HomePage 监听 shell scroll 后传入） */
-  pageScrollTop?: number
-  /** 页面顶部 tab 行的实际高度（紧凑条 sticky 时贴在其下方） */
+  scrollCollapsed: boolean
+  /** 页面顶部工具栏的实际高度（紧凑条 sticky 时贴在其下方） */
   headerHeight?: number
 }>(), {
-  pageScrollTop: 0,
   headerHeight: 50,
 })
 
@@ -54,8 +52,6 @@ const { t } = useHomeDrawnI18n()
 
 const COLLAPSED_KEY = 'bewly-home-continue-collapsed'
 const TAB_KEY = 'bewly-home-rail-tab'
-/** 超过这个 scrollTop 就自动收起（与需求阈值一致） */
-const SCROLL_COLLAPSE_THRESHOLD = 80
 /** 移出后收回浮层的延迟 */
 const FLOAT_CLOSE_DELAY = 300
 const HISTORY_URL = 'https://www.bilibili.com/account/history'
@@ -183,11 +179,11 @@ function selectTab(next: RailTab, moveFocus = false): void {
   if (tab.value !== next) {
     tab.value = next
     persistTab(next)
-    // 手动收起状态下点 chip = 明确想看内容：顺手展开（否则点了没反应）
-    if (manualCollapsed.value)
-      setManualCollapsed(false)
     resetViewportScroll()
   }
+  // 手动收起时，激活任一标签（包括已选项）都可重新打开轨道。
+  if (manualCollapsed.value)
+    setManualCollapsed(false)
   if (moveFocus)
     focusChip(next)
 }
@@ -256,9 +252,6 @@ function ensureLoaded(id: RailTab): Promise<void> {
 const activeItems = computed<ContinueWatchingItem[]>(() => itemsByTab[tab.value])
 const activeLoaded = computed<boolean>(() => loadedByTab[tab.value])
 
-watch(tab, (next) => {
-  void ensureLoaded(next)
-})
 /* #endregion */
 
 /* #region 滚动收起 / 悬浮浮层状态机 */
@@ -267,20 +260,21 @@ const hovered = ref<boolean>(false)
 const focusWithin = ref<boolean>(false)
 const floating = ref<boolean>(false)
 
-/** 紧凑条定位变量：sticky top（页面 tab 行高度 + 间距）与浮层几何 */
-const floatVars = ref<Record<string, string>>({})
-const sectionStyle = computed<Record<string, string>>(() => ({
+const sectionStyle = computed(() => ({
   '--cw-sticky-top': `${Math.round(props.headerHeight) + 8}px`,
-  ...floatVars.value,
 }))
 
-const scrollCollapsed = computed<boolean>(() => props.pageScrollTop > SCROLL_COLLAPSE_THRESHOLD)
 /** 是否紧凑：手动收起 OR 滚动收起 */
-const compact = computed<boolean>(() => manualCollapsed.value || scrollCollapsed.value)
+const compact = computed(() => manualCollapsed.value || props.scrollCollapsed)
 /** 只有「滚动导致的收起」才允许悬浮展开；手动收起要用户自己点「展开」 */
-const canFloat = computed<boolean>(() => scrollCollapsed.value && !manualCollapsed.value)
+const canFloat = computed(() => props.scrollCollapsed && !manualCollapsed.value)
 /** 卡片区当前是否可见（常驻展开，或紧凑条上的浮层展开） */
 const expanded = computed<boolean>(() => !compact.value || (canFloat.value && floating.value))
+
+watch([tab, expanded], ([activeTab, visible]) => {
+  if (visible)
+    void ensureLoaded(activeTab)
+}, { immediate: true })
 
 let closeTimer: number | null = null
 
@@ -291,28 +285,10 @@ function cancelClose(): void {
   }
 }
 
-function updateFloatPosition(): void {
-  const el = sectionRef.value
-  if (!el)
-    return
-  const rect = el.getBoundingClientRect()
-  floatVars.value = {
-    '--cw-float-left': `${Math.round(rect.left)}px`,
-    '--cw-float-top': `${Math.round(rect.bottom)}px`,
-    '--cw-float-width': `${Math.round(rect.width)}px`,
-  }
-}
-
 function openFloat(): void {
   if (!canFloat.value)
     return
   cancelClose()
-  if (floating.value) {
-    updateFloatPosition()
-    return
-  }
-  // 先量紧凑条的几何再切换成浮层：浮层是 fixed，不会回流影响下方内容
-  updateFloatPosition()
   floating.value = true
 }
 
@@ -354,18 +330,6 @@ function onFocusOut(event: FocusEvent): void {
   scheduleClose()
 }
 
-function handleScrollTopChange(): void {
-  if (!scrollCollapsed.value) {
-    // 回到顶部：自动恢复常驻展开，并清掉浮层状态
-    cancelClose()
-    floating.value = false
-    return
-  }
-  // 带 sticky 的紧凑条在滚动时可能被容器底部顶走，浮层要跟着重新贴住
-  if (floating.value)
-    updateFloatPosition()
-}
-
 function handleCanFloatChange(value: boolean): void {
   if (!value) {
     closeFloatNow()
@@ -375,13 +339,7 @@ function handleCanFloatChange(value: boolean): void {
     openFloat()
 }
 
-watch(() => props.pageScrollTop, handleScrollTopChange)
 watch(canFloat, handleCanFloatChange)
-
-watch(manualCollapsed, (value) => {
-  if (value)
-    closeFloatNow()
-})
 /* #endregion */
 
 /* #region 横向滚动 / 箭头 / 键盘 */
@@ -418,14 +376,24 @@ function prefersReducedMotion(): boolean {
 /** 竖向滚轮转横向（触控板横向手势保持原样） */
 function onWheel(event: WheelEvent): void {
   const el = viewportRef.value
-  if (!el)
+  if (!el || event.ctrlKey || event.metaKey || event.shiftKey || event.defaultPrevented)
     return
-  if (Math.abs(event.deltaX) > Math.abs(event.deltaY))
+  if (Math.abs(event.deltaX) >= Math.abs(event.deltaY))
     return
-  if (el.scrollWidth <= el.clientWidth)
+  const max = el.scrollWidth - el.clientWidth
+  if (max <= 0 || (event.deltaY < 0
+    ? el.scrollLeft <= 0
+    : el.scrollLeft >= max - 1)) {
     return
+  }
+
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE
+    ? 16
+    : event.deltaMode === WheelEvent.DOM_DELTA_PAGE
+      ? el.clientWidth
+      : 1
   event.preventDefault()
-  el.scrollLeft += event.deltaY
+  el.scrollLeft += event.deltaY * unit
 }
 
 /** 轨道内 ←/→ 翻页（chip tabs 的 ←/→ 是另一套，见 onTablistKeydown） */
@@ -450,42 +418,22 @@ function observeViewport(): void {
   resizeObserver.observe(el)
 }
 
-function handleResize(): void {
-  if (floating.value)
-    updateFloatPosition()
-  updateArrows()
-}
-
 onMounted(() => {
-  void ensureLoaded(tab.value)
-  window.addEventListener('resize', handleResize)
-  void nextTick(() => {
-    observeViewport()
-    updateArrows()
-  })
+  window.addEventListener('resize', updateArrows)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleResize)
+  window.removeEventListener('resize', updateArrows)
   cancelClose()
   resizeObserver?.disconnect()
   resizeObserver = null
 })
 
-watch(() => activeItems.value.length, () => {
-  void nextTick(() => {
-    observeViewport()
-    updateArrows()
-  })
-})
+watch(viewportRef, observeViewport, { flush: 'post' })
+watch([activeItems, expanded], updateArrows, { flush: 'post' })
 /* #endregion */
 
 /* #region 卡片渲染 */
-/** 封面归一化：数据层已经归一化过一次，这里再调一次是幂等的（防御旧数据） */
-function coverOf(item: ContinueWatchingItem): string {
-  return resolveRailCoverUrl(item.cover)
-}
-
 /** 有没有可展示的进度：ratio 为 0（没看过 / 已看完 / 没有时长）时不显示进度条与文案 */
 function showProgress(item: ContinueWatchingItem): boolean {
   return item.duration > 0 && item.ratio > 0
@@ -509,9 +457,6 @@ function barWidth(item: ContinueWatchingItem): string {
     :style="sectionStyle"
     role="region"
     :aria-label="t.railAria"
-    :aria-expanded="expanded ? 'true' : 'false'"
-    @mouseenter="onPointerEnter"
-    @mouseleave="onPointerLeave"
     @pointerenter="onPointerEnter"
     @pointerleave="onPointerLeave"
     @focusin="onFocusIn"
@@ -563,6 +508,7 @@ function barWidth(item: ContinueWatchingItem): string {
           type="button"
           class="cw__toggle"
           :aria-expanded="expanded ? 'true' : 'false'"
+          :aria-controls="PANEL_ID"
           :aria-label="manualCollapsed ? t.continueShow : t.continueHide"
           @click="toggleManualCollapse"
         >
@@ -577,7 +523,6 @@ function barWidth(item: ContinueWatchingItem): string {
       class="cw__panel"
       role="tabpanel"
       :aria-labelledby="`cw-tab-${tab}`"
-      :aria-expanded="expanded ? 'true' : 'false'"
       :aria-busy="activeLoaded ? 'false' : 'true'"
     >
       <div v-if="activeItems.length" class="cw__rail">
@@ -595,7 +540,7 @@ function barWidth(item: ContinueWatchingItem): string {
           ref="viewportRef"
           class="cw__viewport"
           tabindex="0"
-          role="list"
+          role="group"
           :aria-label="t[activeMeta.labelKey]"
           @scroll.passive="updateArrows"
           @wheel="onWheel"
@@ -605,7 +550,6 @@ function barWidth(item: ContinueWatchingItem): string {
             v-for="item in activeItems"
             :key="item.key"
             class="cw-card"
-            role="listitem"
             :href="item.url"
             target="_blank"
             rel="noopener"
@@ -613,8 +557,8 @@ function barWidth(item: ContinueWatchingItem): string {
           >
             <span class="cw-card__cover">
               <Picture
-                :src="coverOf(item)"
-                :alt="item.title"
+                :src="item.cover"
+                alt=""
                 fallback-kind="video"
                 aspect="16 / 9"
                 loading="lazy"
@@ -665,14 +609,15 @@ function barWidth(item: ContinueWatchingItem): string {
 
 <style scoped lang="scss">
 .cw {
-  margin-bottom: 16px;
   padding: 14px 16px 16px;
   background: var(--bew-elevated);
+  border: 1px solid var(--bew-border-color);
   border-radius: var(--bew-radius);
 }
 
 .cw__head {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   margin-bottom: 12px;
@@ -792,8 +737,7 @@ function barWidth(item: ContinueWatchingItem): string {
 /* #region 紧凑条 + 悬浮浮层 */
 /**
  * 紧凑条：只保留「标题 + chip tabs + 展开/收起」一行，44px 高。
- * sticky 贴在页面顶部 tab 行下方（--cw-sticky-top 由 HomePage 传入的 headerHeight 计算）。
- * 它仍然在文档流里占 44px —— 悬浮展开的浮层是 fixed，所以下方内容不会被推动。
+ * sticky 贴在页面工具栏下方；浮层相对紧凑条定位，不改变下方网格的位置。
  */
 .cw.is-compact {
   position: sticky;
@@ -801,9 +745,8 @@ function barWidth(item: ContinueWatchingItem): string {
   z-index: 4;
   display: flex;
   align-items: center;
-  height: 44px;
-  padding: 0 16px;
-  margin-bottom: 12px;
+  min-height: 44px;
+  padding: 6px 16px;
 }
 
 .cw.is-compact .cw__title {
@@ -821,11 +764,10 @@ function barWidth(item: ContinueWatchingItem): string {
 }
 
 .cw.is-floating .cw__panel {
-  position: fixed;
-  top: var(--cw-float-top, 0);
-  left: var(--cw-float-left, 0);
-  z-index: 60;
-  width: var(--cw-float-width, 100%);
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
   padding: 10px 16px 14px;
   background: var(--bew-elevated);
   border-radius: 0 0 var(--bew-radius) var(--bew-radius);
@@ -896,7 +838,6 @@ function barWidth(item: ContinueWatchingItem): string {
   padding-bottom: 2px;
   overflow-x: auto;
   overflow-y: hidden;
-  scroll-behavior: smooth;
   scrollbar-width: thin;
 }
 
@@ -1034,11 +975,26 @@ function barWidth(item: ContinueWatchingItem): string {
   right: -10px;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .cw__viewport {
-    scroll-behavior: auto;
+@media (max-width: 540px) {
+  .cw,
+  .cw.is-compact {
+    padding-inline: 10px;
   }
 
+  .cw__head {
+    gap: 6px;
+  }
+
+  .cw__hint {
+    display: none;
+  }
+
+  .cw__chip {
+    padding-inline: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
   .cw__chip,
   .cw-card__cover :deep(.bewly-picture) {
     transition: none;

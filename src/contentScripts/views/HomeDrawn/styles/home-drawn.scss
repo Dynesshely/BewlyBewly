@@ -64,16 +64,10 @@ html.bewly-home-drawn body {
 }
 
 .bewly-home-shell__inner {
-  width: calc(100% - 150px);
+  width: calc(100% - clamp(32px, 12vw, 200px));
   max-width: var(--bew-page-max-width, 2280px);
   margin: 0 auto;
   padding: 8px 0 48px;
-}
-
-@media (min-width: 1024px) {
-  .bewly-home-shell__inner {
-    width: calc(100% - 200px);
-  }
 }
 
 @media (max-width: 900px) {
@@ -89,11 +83,10 @@ html.bewly-home-drawn body {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  padding-bottom: 48px;
 }
 /* #endregion */
 
-/* #region 顶部 tab + 刷新 + 跳转链接 */
+/* #region 推荐标题、刷新与跳转链接 */
 .home-drawn-header {
   position: sticky;
   top: 0;
@@ -103,57 +96,53 @@ html.bewly-home-drawn body {
   gap: 12px;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 10px;
+  padding: 8px 12px;
   background: var(--bew-elevated);
-  border: 1px solid transparent;
+  border: 1px solid var(--bew-border-color);
   border-radius: var(--bew-radius);
   backdrop-filter: var(--bew-filter-glass-1);
 }
 
-.home-drawn-tabs {
+.home-drawn-heading {
   display: flex;
-  gap: 4px;
+  gap: 10px;
   align-items: center;
   min-width: 0;
 }
 
-.home-drawn-tabs__tab {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  padding: 0 16px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--bew-text-1);
-  white-space: nowrap;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 999px;
-  transition:
-    color var(--bew-motion-fast, 120ms) var(--bew-ease-out, ease),
-    background-color var(--bew-motion-fast, 120ms) var(--bew-ease-out, ease);
-}
-
-.home-drawn-tabs__tab.is-active {
+.home-drawn-heading__icon {
+  flex: none;
+  font-size: 24px;
   color: var(--bew-theme-color);
-  background: var(--bew-theme-color-10);
 }
 
-.home-drawn-tabs__tab:focus-visible {
-  outline: 2px solid var(--bew-theme-color);
-  outline-offset: 2px;
+.home-drawn-heading__title {
+  margin: 0;
+  font-size: clamp(16px, 1.5vw, 20px);
+  font-weight: 650;
+  line-height: 1.2;
+  color: var(--bew-text-1);
 }
 
-.home-drawn-tabs__count {
-  padding-left: 8px;
+.home-drawn-heading__count {
+  padding: 2px 8px;
   overflow: hidden;
   font-size: 12px;
-  color: var(--bew-text-3);
+  color: var(--bew-text-2);
   text-overflow: ellipsis;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  background: var(--bew-fill-1);
+  border-radius: 999px;
+}
+
+.home-drawn-header__error {
+  flex-basis: 100%;
+  margin: 0;
+  padding-top: 6px;
+  overflow-wrap: anywhere;
+  color: var(--bew-error-color, #f53f3f);
+  border-top: 1px solid var(--bew-border-color);
 }
 
 .home-drawn-actions {
@@ -199,6 +188,7 @@ html.bewly-home-drawn body {
 
 .home-drawn-links {
   display: flex;
+  flex-wrap: wrap;
   gap: 2px;
   align-items: center;
 }
@@ -245,8 +235,14 @@ html.bewly-home-drawn body {
     display: none;
   }
 
-  .home-drawn-tabs__count {
+  .home-drawn-heading__count {
     display: none;
+  }
+
+  .home-drawn-links__item {
+    justify-content: center;
+    width: 32px;
+    padding: 0;
   }
 }
 /* #endregion */
@@ -260,8 +256,8 @@ html.bewly-home-drawn body {
 
 .home-drawn-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
-  gap: 24px 20px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, clamp(160px, 21vw, 300px)), 1fr));
+  gap: 16px clamp(12px, 1.4vw, 20px);
   align-items: start;
 }
 
@@ -280,7 +276,7 @@ html.bewly-home-drawn body {
  * 这里给卡片根节点补「背景 + 内边距 + 圆角」，封面自然内缩，卡片有实体感。
  */
 .home-drawn-grid__item > * {
-  padding: 10px;
+  padding: clamp(6px, 0.7vw, 10px);
   margin-bottom: 0;
   background: var(--bew-elevated);
   border-radius: var(--bew-radius, 14px);
@@ -289,8 +285,8 @@ html.bewly-home-drawn body {
     box-shadow var(--bew-motion-base, 0.2s) var(--bew-ease-out, ease);
 }
 
-.home-drawn-grid__item > *:hover {
-  background: var(--bew-elevated);
+.home-drawn-grid__item > *:hover,
+.home-drawn-grid__item > *:focus-within {
   box-shadow: var(--bew-shadow-2);
 }
 
@@ -298,19 +294,6 @@ html.bewly-home-drawn body {
 .home-drawn-grid__item > * > :first-child {
   border-radius: calc(var(--bew-radius, 14px) - 4px);
   overflow: hidden;
-}
-
-@media (min-width: 1600px) {
-  .home-drawn-grid {
-    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  }
-}
-
-@media (max-width: 640px) {
-  .home-drawn-grid {
-    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-    gap: 16px 12px;
-  }
 }
 
 .home-drawn-feed__sentinel {
@@ -433,7 +416,7 @@ html.bewly-home-drawn body {
 /* #endregion */
 
 @media (prefers-reduced-motion: reduce) {
-  .home-drawn-tabs__tab,
+  .home-drawn-grid__item > *,
   .home-drawn-refresh,
   .home-drawn-links__item,
   .home-drawn-feed__more,
@@ -454,7 +437,7 @@ html.bewly-home-drawn body {
     border: 1px solid var(--bew-text-3);
   }
 
-  .home-drawn-tabs__count,
+  .home-drawn-heading__count,
   .home-drawn-feed__status {
     color: var(--bew-text-2);
   }

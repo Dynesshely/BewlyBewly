@@ -6,6 +6,7 @@ import {
   clickDockItem,
   launchExtension,
   openHomeFixture,
+  patchExtensionSettings,
   seedFakeLoginCookies,
   skipIfExtensionMissing,
   stubPageJson,
@@ -150,6 +151,7 @@ async function installFavoritesStub(page: Page, state: FavoritesStubState): Prom
 /** 打开收藏页并装好有状态桩；createFails 控制新建是否失败 */
 async function setupFavorites(fails: boolean) {
   const context = await launchExtension()
+  await patchExtensionSettings(context, { language: 'en' })
   await seedFakeLoginCookies(context)
   const page = await context.newPage()
   await openHomeFixture(page, { minCards: 1 })
@@ -195,6 +197,7 @@ test.describe('收藏页收藏夹管理', () => {
       // 选中态由新夹标题判断；标题是测试自己写的英文，与界面语言无关
       await expect.poll(() => activeFolderTitle(page), { timeout: 15_000 })
         .toContain(CREATED_FOLDER_TITLE)
+      await expect(page.locator('.lists-fav-side__add')).toBeFocused()
     }
     finally {
       await context.close()
@@ -212,6 +215,76 @@ test.describe('收藏页收藏夹管理', () => {
         .toHaveCount(1, { timeout: 20_000 })
       // 失败时不能新增收藏夹；用轮询兜住「失败后短暂重渲染」的场景
       await expect.poll(() => folderCount(page), { timeout: 15_000 }).toBe(2)
+      await expect(page.locator('.lists-fav-side__create input')).toHaveValue('E2E Failing Folder')
+    }
+    finally {
+      await context.close()
+    }
+  })
+
+  test('手机宽度下管理操作不会被裁掉，键盘可取消或重试重命名', async () => {
+    const { context, page, state } = await setupFavorites(false)
+    try {
+      await page.setViewportSize({ width: 390, height: 720 })
+      let attempts = 0
+      const submittedNames: string[] = []
+      await page.route(url => url.pathname === '/x/v3/fav/folder/edit', async (route) => {
+        const form = new URLSearchParams(route.request().postData() ?? '')
+        const title = form.get('title') ?? ''
+        submittedNames.push(title)
+        const headers = {
+          'access-control-allow-origin': 'https://www.bilibili.com',
+          'access-control-allow-credentials': 'true',
+        }
+        if (++attempts === 1) {
+          await route.fulfill({
+            headers,
+            json: { code: -500, message: 'Fixture rename failed' },
+          })
+          return
+        }
+        state.folders[0].title = title
+        await route.fulfill({
+          headers,
+          json: { code: 0 },
+        })
+      })
+
+      const side = page.locator('.lists-fav-side')
+      const trigger = side.locator('[data-folder-actions="1001"]')
+      const panel = side.locator('.lists-fav-side__panel')
+      await trigger.focus()
+      await trigger.press('Enter')
+      await expect(trigger).toHaveAttribute('aria-expanded', 'true')
+      await expect(panel.getByRole('button', { name: 'Rename' })).toBeFocused()
+      expect(await panel.evaluate((element) => {
+        const list = element.parentElement!.querySelector('.lists-fav-side__list')!
+        const box = element.getBoundingClientRect()
+        return box.top >= list.getBoundingClientRect().bottom && box.right <= window.innerWidth
+      })).toBe(true)
+
+      await panel.getByRole('button', { name: 'Delete folder' }).click()
+      const cancel = panel.getByRole('button', { name: 'Cancel' })
+      await expect(cancel).toBeFocused()
+      await cancel.press('Escape')
+      await expect(panel).toHaveCount(0)
+      await expect(trigger).toBeFocused()
+
+      await trigger.press('Enter')
+      await panel.getByRole('button', { name: 'Rename' }).press('Enter')
+      const input = panel.getByRole('textbox', { name: 'Rename' })
+      await expect(input).toBeFocused()
+      await input.fill('Renamed folder')
+      await input.press('Enter')
+      await expect.poll(() => attempts).toBe(1)
+      await expect(input).toHaveValue('Renamed folder')
+      await expect(input).toBeFocused()
+      await expect(panel.getByRole('button', { name: 'Save' })).toBeEnabled()
+      await input.press('Enter')
+      await expect(panel).toHaveCount(0)
+      await expect(trigger).toHaveAccessibleName('Manage folder: Renamed folder')
+      await expect(trigger).toBeFocused()
+      expect(submittedNames).toEqual(['Renamed folder', 'Renamed folder'])
     }
     finally {
       await context.close()

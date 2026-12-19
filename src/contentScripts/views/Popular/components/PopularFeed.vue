@@ -4,7 +4,7 @@ import EmptyState from '~/components/Feedback/EmptyState.vue'
 import ErrorState from '~/components/Feedback/ErrorState.vue'
 import { useBewlyApp } from '~/composables/useAppProvider'
 import { useListPageActions } from '~/composables/useListPageActions'
-import { NATIVE_POPULAR_URL } from '../constants'
+import { buildNativePageUrl } from '~/utils/page'
 import { getPopularFeed } from '../fetcher'
 import { usePopularI18n } from '../i18n'
 import { getRcmdTag, toVideoCard } from '../utils'
@@ -19,67 +19,97 @@ const { haveScrollbar } = useBewlyApp()
 
 const PAGE_SIZE = 30
 const SKELETON_COUNT = 10
+const AUTO_FILL_LIMIT = 3
 
-const videos = ref<PopularVideoItem[]>([])
+const videos = shallowRef<PopularVideoItem[]>([])
+const cards = computed(() => videos.value.map((item, index) =>
+  toVideoCard(item, {
+    rank: index + 1,
+    tag: getRcmdTag(item),
+  })))
 const isLoading = ref<boolean>(false)
-const hasLoadedOnce = ref<boolean>(false)
 const noMore = ref<boolean>(false)
-const errorMessage = ref<string>('')
+const failure = ref<{ pageNumber: number, message: string }>()
 const rulesOpen = ref<boolean>(false)
-const pageNum = ref<number>(1)
+const nativeUrl = buildNativePageUrl()
+let nextPage = 1
+let autoFillAttempts = 0
+let disposed = false
 
-function reset() {
-  videos.value = []
-  pageNum.value = 1
-  noMore.value = false
-  errorMessage.value = ''
-}
-
-async function loadMore() {
-  if (isLoading.value || noMore.value)
+async function loadPage(pageNumber: number) {
+  if (isLoading.value || disposed)
     return
 
   isLoading.value = true
   try {
-    const page = await getPopularFeed(pageNum.value, PAGE_SIZE)
-    if (!page.list.length) {
-      noMore.value = true
+    const page = await getPopularFeed(pageNumber, PAGE_SIZE)
+    if (disposed)
       return
+    const previous = pageNumber === 1
+      ? []
+      : videos.value
+    const seen = new Set(previous.map(item => item.aid))
+    const added = page.list.filter((item) => {
+      if (seen.has(item.aid))
+        return false
+      seen.add(item.aid)
+      return true
+    })
+    if (pageNumber === 1 || added.length) {
+      videos.value = [
+        ...previous,
+        ...added,
+      ]
     }
-    videos.value = [
-      ...videos.value,
-      ...page.list,
-    ]
-    pageNum.value += 1
-    noMore.value = page.noMore
-    errorMessage.value = ''
-    hasLoadedOnce.value = true
+
+    nextPage = pageNumber + 1
+    noMore.value = page.noMore || page.list.length === 0
+    failure.value = undefined
   }
   catch (error) {
-    errorMessage.value = error instanceof Error
-      ? error.message
-      : String(error)
+    if (!disposed) {
+      failure.value = {
+        pageNumber,
+        message: error instanceof Error
+          ? error.message
+          : String(error),
+      }
+    }
   }
   finally {
     isLoading.value = false
   }
 
-  // 首屏没填满一屏时补一页，避免「看起来没有内容」
-  if (!noMore.value && !errorMessage.value) {
-    const scrollable = await haveScrollbar()
-    if (!scrollable)
-      void loadMore()
+  // 短列表自动补页，但不因接口重复返回相同视频而连续请求。
+  if (!disposed && !noMore.value && !failure.value && autoFillAttempts < AUTO_FILL_LIMIT && !await haveScrollbar()) {
+    autoFillAttempts += 1
+    void loadMore()
   }
 }
 
+function loadMore() {
+  if (!noMore.value && !failure.value)
+    void loadPage(nextPage)
+}
+
+function retry() {
+  if (failure.value)
+    void loadPage(failure.value.pageNumber)
+}
+
 function refresh() {
-  reset()
-  hasLoadedOnce.value = false
-  void loadMore()
+  if (isLoading.value)
+    return
+  autoFillAttempts = 0
+  void loadPage(1)
 }
 
 onMounted(() => {
-  void loadMore()
+  refresh()
+})
+
+onBeforeUnmount(() => {
+  disposed = true
 })
 
 useListPageActions({
@@ -120,22 +150,28 @@ defineExpose({ loadMore, refresh })
       {{ t.popularRulesBody }}
     </p>
 
-    <template v-if="videos.length">
+    <template v-if="cards.length">
       <div class="popular-grid">
         <VideoCard
-          v-for="(item, index) in videos"
-          :key="item.aid"
-          :video="toVideoCard(item, { rank: index + 1, tag: getRcmdTag(item) })"
+          v-for="card in cards"
+          :key="card.aid"
+          :video="card"
           show-preview
         />
       </div>
 
-      <p v-if="errorMessage" class="popular-loading">
-        {{ errorMessage }}
-      </p>
+      <ErrorState
+        v-if="failure"
+        compact
+        :title="t.errorTitle"
+        :message="failure.message"
+        :retry-label="t.retry"
+        :busy="isLoading"
+        @retry="retry"
+      />
 
       <button
-        v-if="!noMore"
+        v-if="!noMore && !failure"
         class="popular-load-more"
         type="button"
         :disabled="isLoading"
@@ -146,33 +182,31 @@ defineExpose({ loadMore, refresh })
     </template>
 
     <template v-else>
-      <div v-if="isLoading" class="popular-grid" aria-hidden="true">
+      <div v-if="isLoading && !failure" class="popular-grid" aria-hidden="true">
         <VideoCardSkeleton v-for="item in SKELETON_COUNT" :key="item" />
       </div>
 
       <ErrorState
-        v-else-if="errorMessage"
+        v-else-if="failure"
         :title="t.errorTitle"
-        :message="errorMessage"
+        :message="failure.message"
         :retry-label="t.retry"
         :fallback-hint="t.errorFallbackHint"
-        @retry="refresh"
-      >
-        <a class="popular-text-button" :href="NATIVE_POPULAR_URL" target="_blank" rel="noopener">
-          {{ t.errorNative }}
-        </a>
-      </ErrorState>
+        :busy="isLoading"
+        :action-link="{ href: nativeUrl, label: t.errorNative, newTab: true }"
+        @retry="retry"
+      />
 
       <!-- 空态：给一条明确的下一步（排行榜在这里几乎总有内容） -->
       <EmptyState
-        v-else-if="hasLoadedOnce"
+        v-else-if="noMore"
         :title="t.emptyTitle"
         :description="t.emptyDescription"
       >
         <button class="popular-text-button" type="button" @click="emit('goRank')">
           {{ t.emptyRank }}
         </button>
-        <a class="popular-text-button" :href="NATIVE_POPULAR_URL" target="_blank" rel="noopener">
+        <a class="popular-text-button" :href="nativeUrl" target="_blank" rel="noopener noreferrer">
           {{ t.errorNative }}
         </a>
       </EmptyState>

@@ -101,7 +101,6 @@ const heroCover = computed(() => {
 
 const subtitle = computed(() => tl('watchLaterSubtitle', { count: wl.items.value.length }))
 const showSkeleton = computed(() => wl.loading.value && !wl.loaded.value)
-const showError = computed(() => Boolean(wl.error.value) && wl.cards.value.length === 0)
 const showEmpty = computed(() => !wl.loading.value && wl.loaded.value && !wl.error.value && filteredCards.value.length === 0)
 
 const emptyState = computed(() => {
@@ -121,7 +120,8 @@ const emptyState = computed(() => {
 })
 
 onMounted(() => {
-  void wl.load()
+  if (loggedIn.value)
+    void wl.load()
 })
 
 // j / k 浏览：翻译成方向键交给全局卡片导航；X 进入 / 退出批量选择（见 useListsKeyboardNav）
@@ -243,7 +243,7 @@ function jumpToLoginPage() {
 
 <template>
   <div class="bewly-list-page lists-drawn-page" data-bewly-lists-drawn="watch-later">
-    <template v-if="loggedIn">
+    <template v-if="loggedIn && !wl.needLogin.value">
       <ListPageHeader :title="tl('watchLaterTitle')" :subtitle="subtitle" :cover="heroCover">
         <template #actions>
           <Button type="primary" size="small" @click="handlePlayAll">
@@ -311,16 +311,6 @@ function jumpToLoginPage() {
 
       <ListSkeleton v-if="showSkeleton" :view-mode="viewMode" />
 
-      <ListsErrorState
-        v-else-if="showError"
-        :title="tl('errorTitle')"
-        :message="wl.error.value"
-        :retry-label="tl('retry')"
-        :native-url="wl.nativeUrl"
-        :native-label="tl('openNative')"
-        @retry="wl.load()"
-      />
-
       <ListEmptyState
         v-else-if="showEmpty"
         :title="emptyState.title"
@@ -352,10 +342,22 @@ function jumpToLoginPage() {
             {{ tl('loadedCount', { count: visibleCards.length }) }} / {{ tl('totalCount', { count: filteredCards.length }) }}
           </span>
         </div>
-        <p v-else-if="filteredCards.length > 0" class="lists-end">
+        <p v-else-if="filteredCards.length > 0 && !wl.error.value" class="lists-end">
           {{ tl('noMore') }}
         </p>
       </template>
+
+      <ListsErrorState
+        v-if="wl.error.value"
+        :title="tl('errorTitle')"
+        :message="wl.error.value"
+        :retry-label="tl('retry')"
+        :native-url="wl.cards.value.length ? undefined : wl.nativeUrl"
+        :native-label="tl('openNative')"
+        :compact="wl.cards.value.length > 0"
+        :busy="wl.loading.value"
+        @retry="wl.load()"
+      />
     </template>
 
     <Empty v-else mt-6 :description="$t('common.please_log_in_first')">

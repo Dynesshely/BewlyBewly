@@ -16,10 +16,8 @@ import { setupChannelPage } from './channelPage'
 import { setupLivePage } from './livePage'
 import { muteNativeScripts, setNativeGuardEnabled } from './nativeGuard'
 import { setupNotificationPage } from './notificationPage'
-import { setupSearchEnhance } from './searchPage'
+import { setupPageModules } from './pageModules'
 import { setupSiteTweaks, syncSiteTweaks, teardownSiteTweaks } from './siteTweaks'
-import { setupSpacePage } from './spacePage'
-import { setupVideoPage } from './videoPage'
 import App from './views/App.vue'
 import { setupChannelDrawnPage, teardownChannelDrawnPage } from './views/Channel'
 import { setupDynamicDrawnPage, teardownDynamicDrawnPage } from './views/Dynamic'
@@ -31,12 +29,7 @@ import { setupMessageDrawnPage, teardownMessageDrawnPage } from './views/Message
 import { setupMomentsDrawnPage, teardownMomentsDrawnPage } from './views/Moments/native'
 import { isPopularPage, setupPopularPage, teardownPopularPage } from './views/Popular'
 import { setupReadDrawnPage, teardownReadDrawnPage } from './views/Read'
-import {
-  setupSearchDrawnPage as setupSearchResultsDrawnPage,
-  teardownSearchDrawnPage as teardownSearchResultsDrawnPage,
-} from './views/Search'
 import { teardownSearchDrawnPage } from './views/SearchPage'
-import { setupSpaceDrawnPage, teardownSpaceDrawnPage } from './views/Space'
 
 import '~/styles'
 import 'uno.css'
@@ -270,26 +263,11 @@ async function onDOMLoaded() {
   // 直播页增强层（影院 / 弹幕 / 隐藏侧栏 / 快捷键）
   setupLivePage()
 
-  // 视频播放页增强层（影院模式 / 迷你播放器 / 快捷键 / 紧凑信息栏）
-  // 内部会自行判断是否原生视频页，非视频页是空操作
-  setupVideoPage()
+  const teardownPageModules = setupPageModules()
 
   // 消息页增强层（分类聚合 / 未读统计 / 已读筛选）
   // 内部会自行判断是否原生消息页
   setupNotificationPage()
-
-  // 搜索结果页整体自绘（第 101 轮）：API 拉数据 + 我们自己的组件渲染。
-  // 接管成功时自绘页会隐藏旧的增强层浮层；没接管时才挂增强层，避免两层抢键盘。
-  void setupSearchResultsDrawnPage().then((takenOver) => {
-    if (!takenOver)
-      setupSearchEnhance()
-  })
-
-  // 搜索结果页视觉改造（第 92 轮 A）。
-  // 第 94 轮二次结论：**只要给 <html> 加 bewly-search-drawn 类并注入样式，42 张结果卡
-  // 就全部塌成 0 高**（已删掉 grid / width / aspect-ratio，只留骨架屏隐藏与 mask 圆角，
-  // 仍复现）→ 触发点不在样式内容。在定位前保持禁用，搜索页走原生。
-  // setupSearchDrawnPage()
 
   // 消息中心整体自绘（第 102 轮）：API 拉数据 + 完全自绘。
   // 预取成功才接管；没接管时才挂第 93/94 轮的混合方案（原生 DOM 做数据源）。
@@ -326,13 +304,6 @@ async function onDOMLoaded() {
   // 直播页自绘（第 93 轮 H）：直播站独立挂载，播放器/弹幕/礼物栏不动
   setupLiveDrawnPage()
 
-  // 用户空间页整体自绘（第 100 轮）：API 拉数据 + 我们自己的组件渲染。
-  // 预取成功才接管（5 道闸门）；没接管时才挂原生增强层，避免两层抢键盘。
-  void setupSpaceDrawnPage().then((takenOver) => {
-    if (!takenOver)
-      setupSpacePage()
-  })
-
   // 专栏 / 文章页阅读模式（沉浸阅读 / 进度 / 目录 / 字号）
   setupArticlePage()
 
@@ -362,7 +333,10 @@ async function onDOMLoaded() {
   // 站点净化心跳：重发页面世界配置（覆盖 document_start 竞态）、URL 兜底清理、
   // 播放器设置菜单里的「视频裁切」开关项补注入。开销很小，1s 一次即可。
   siteTweaksTimer = window.setInterval(syncSiteTweaks, 1000)
-  window.addEventListener('pagehide', () => {
+  window.addEventListener('pagehide', (event) => {
+    // BFCache 会保留文档和 Vue 实例；退出缓存时由浏览器继续运行现有页面。
+    if (event.persisted)
+      return
     if (siteTweaksTimer !== null) {
       window.clearInterval(siteTweaksTimer)
       siteTweaksTimer = null
@@ -374,12 +348,11 @@ async function onDOMLoaded() {
     teardownReadDrawnPage()
     teardownLiveDrawnPage()
     teardownChannelDrawnPage()
-    teardownSpaceDrawnPage()
-    teardownSearchResultsDrawnPage()
+    teardownPageModules()
     teardownMessageDrawnPage()
     teardownDynamicDrawnPage()
     teardownHomeDrawnPage()
-  }, { once: true })
+  })
 
   // Reset the original Bilibili top bar display style
   if (removeOriginalTopBar)

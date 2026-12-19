@@ -6,6 +6,7 @@ import type { SearchApiItem, SearchFiltersState, SearchRouteState } from './type
  * 全部无副作用，方便真机断言与以后的单测。
  */
 import type { Author, Video } from '~/components/VideoCard/types'
+import { buildNativePageUrl } from '~/utils/page'
 import {
   DEFAULT_SEARCH_ORDER,
   NATIVE_SEARCH_BASE_URL,
@@ -147,12 +148,10 @@ export function buildSearchUrl(
 export function buildNativeSearchUrl(
   keyword: string,
   page = 1,
+  filters: SearchFiltersState = parseSearchFilters(''),
 ): string {
-  const params = new URLSearchParams()
-  params.set('keyword', keyword)
-  if (page > 1)
-    params.set('page', String(page))
-  return `${NATIVE_SEARCH_BASE_URL + SEARCH_DEFAULT_PATH}?${params.toString()}`
+  const url = new URL(buildSearchUrl(SEARCH_DEFAULT_PATH, keyword, page, filters), NATIVE_SEARCH_BASE_URL)
+  return buildNativePageUrl(url)
 }
 
 /** 接口里的图片地址统一补成绝对地址（真机有 `//` 与 `https://` 两种） */

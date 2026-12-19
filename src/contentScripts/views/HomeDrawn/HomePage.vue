@@ -14,7 +14,7 @@
  *   3. 滚动位置记忆 —— 离开首页时记锚点卡片，回来时按锚点恢复（scrollMemory.ts）。
  */
 <script setup lang="ts">
-import type { HomeFeedItem } from './types'
+import type { HomeVisit } from './scrollMemory'
 import { useBewlyApp } from '~/composables/useAppProvider'
 import ContinueWatching from './components/ContinueWatching.vue'
 import HomeFeed from './components/HomeFeed.vue'
@@ -22,15 +22,15 @@ import { HOME_SIBLING_LINKS } from './constants'
 import { useHomeDrawnI18n } from './i18n'
 
 const props = defineProps<{
-  initialItems: HomeFeedItem[]
-  initialFreshIdx: number
+  initial: HomeVisit
+  visitKey?: string
 }>()
 
 const { t } = useHomeDrawnI18n()
 const { handleBackToTop, scrollbarRef } = useBewlyApp()
 
 const feedRef = ref<InstanceType<typeof HomeFeed> | null>(null)
-const loadedCount = ref<number>(props.initialItems.length)
+const loadedCount = ref(props.initial.cards.length)
 
 /**
  * 页面顶部工具栏的实际高度。
@@ -188,8 +188,8 @@ onBeforeUnmount(() => {
 
     <HomeFeed
       ref="feedRef"
-      :initial="initialItems"
-      :initial-fresh-idx="initialFreshIdx"
+      :initial="initial"
+      :visit-key="visitKey"
       @count="handleCount"
     />
 

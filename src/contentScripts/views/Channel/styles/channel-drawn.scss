@@ -233,31 +233,11 @@ html.bewly-channel-drawn body {
 }
 
 .channel-feed__loading,
-.channel-feed__end,
-.channel-feed__error {
+.channel-feed__end {
   margin: 0;
   text-align: center;
   color: var(--bew-text-3);
   font-size: var(--bew-fs-secondary);
-}
-
-.channel-feed__error {
-  color: var(--bew-error-color);
-}
-
-.channel-feed__retry {
-  margin-left: 8px;
-  padding: 2px 10px;
-  border: none;
-  border-radius: var(--bew-radius-sm, 8px);
-  background-color: var(--bew-fill-2);
-  color: var(--bew-text-1);
-  cursor: pointer;
-  font-size: var(--bew-fs-secondary);
-}
-
-.channel-feed__retry:hover {
-  background-color: var(--bew-fill-3);
 }
 
 .channel-feed__more {
@@ -284,6 +264,12 @@ html.bewly-channel-drawn body {
 
 .channel-feed__link:hover {
   text-decoration: underline;
+}
+
+.channel-feed__link:focus-visible,
+.channel-feed__more:focus-visible {
+  outline: 2px solid var(--bew-theme-color);
+  outline-offset: 2px;
 }
 /* #endregion */
 

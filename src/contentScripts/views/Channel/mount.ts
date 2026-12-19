@@ -33,6 +33,7 @@ import { createApp, nextTick, ref } from 'vue'
 import { AppPage } from '~/enums/appEnums'
 import { setupApp } from '~/logic/common-setup'
 import { injectCSS, scrollToTop } from '~/utils/dom'
+import { isNativePageRequested } from '~/utils/page'
 import { teardownChannelPage } from '../../channelPage'
 import ChannelPage from './Channel.vue'
 import {
@@ -121,7 +122,7 @@ function resolveNavItems(): ChannelNavItem[] {
 export async function setupChannelDrawnPage(): Promise<boolean> {
   if (current)
     return true
-  if (!isChannelRegionPage())
+  if (!isChannelRegionPage() || isNativePageRequested())
     return false
   if (window.self !== window.top)
     return false
@@ -134,6 +135,7 @@ export async function setupChannelDrawnPage(): Promise<boolean> {
   if (document.getElementById(CHANNEL_DRAWN_ROOT_ID))
     return true
 
+  const path = location.pathname
   // 1) 等原生骨架：等不到就完全不接管（错误页 / 极慢网络都走这条）
   if (!await waitForNativeRegionLayout())
     return false
@@ -157,6 +159,11 @@ export async function setupChannelDrawnPage(): Promise<boolean> {
     console.warn('[bewly] channel drawn: first page failed, fallback to native', error)
     return false
   }
+
+  if (location.pathname !== path || isNativePageRequested())
+    return false
+  if (document.getElementById(CHANNEL_DRAWN_ROOT_ID))
+    return true
 
   // 4) 到这里才开始动原生 DOM。
   //    先把 channelPage 增强层收掉：它的 j/k 与密度切换按 `data-bewly-channel-card` 标记工作，

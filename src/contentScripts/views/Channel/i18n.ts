@@ -19,6 +19,7 @@ export interface ChannelMessages {
   pageTitle: string
   loading: string
   loadMore: string
+  end: string
   retry: string
   errorTitle: string
   /** 错误态里的回退按钮：在原版页面打开 */
@@ -39,6 +40,7 @@ const CMN_CN: ChannelMessages = {
   pageTitle: '{name}分区',
   loading: '载入中…',
   loadMore: '加载更多',
+  end: '没有更多视频了',
   retry: '重试',
   errorTitle: '内容加载失败',
   errorNative: '在原版页面打开',
@@ -55,6 +57,7 @@ const CMN_TW: ChannelMessages = {
   pageTitle: '{name}分區',
   loading: '載入中…',
   loadMore: '載入更多',
+  end: '沒有更多影片了',
   retry: '重試',
   errorTitle: '內容載入失敗',
   errorNative: '在原版頁面開啟',
@@ -70,6 +73,7 @@ const JYUT: ChannelMessages = {
   navAria: '分區導覽',
   loading: '載入緊…',
   loadMore: '載入更多',
+  end: '冇更多影片喇',
   retry: '再試一次',
   errorNative: '喺原版頁面開啟',
   emptyDescription: '呢個分區暫時冇嘢可以睇，遲啲再嚟睇下。',
@@ -84,6 +88,7 @@ const EN: ChannelMessages = {
   pageTitle: '{name} channel',
   loading: 'Loading…',
   loadMore: 'Load more',
+  end: 'No more videos',
   retry: 'Retry',
   errorTitle: 'Failed to load content',
   errorNative: 'Open in the original page',

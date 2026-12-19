@@ -43,6 +43,7 @@ import { AppPage } from '~/enums/appEnums'
 import { setupApp } from '~/logic/common-setup'
 import { getUserID } from '~/utils/cookie'
 import { injectCSS, scrollToTop } from '~/utils/dom'
+import { isNativePageRequested } from '~/utils/page'
 import {
   DEFAULT_SPACE_SORT,
   NATIVE_PAGE_SELECTOR,
@@ -199,7 +200,7 @@ async function doSetup(): Promise<boolean> {
     return false
 
   const mid = parseSpaceMid()
-  if (!mid || !isSpaceOwnedPath())
+  if (!mid || !isSpaceOwnedPath() || isNativePageRequested())
     return false
 
   if (!document.body) {
@@ -229,7 +230,7 @@ async function doSetup(): Promise<boolean> {
 
   // 预取期间用户可能已经导航走（SPA pushState）。此时 mid / 路由不再匹配就放弃接管，
   // 否则会把上一个 UP 的数据盖到新页面上。
-  if (parseSpaceMid() !== mid || !isSpaceOwnedPath())
+  if (parseSpaceMid() !== mid || !isSpaceOwnedPath() || isNativePageRequested())
     return false
 
   // 到这里才开始动原生 DOM
@@ -271,6 +272,11 @@ async function doSetup(): Promise<boolean> {
     initialFavId: Number.isFinite(favIdParam) && favIdParam > 0
       ? favIdParam
       : null,
+    onRouteChange: () => {
+      // 组件已更新当前标签或收藏夹，同步路由指纹以免重新挂载。
+      if (current?.host === host)
+        current.routeKey = spaceRouteKey()
+    },
   })
   // 与主 App 共用同一套插件（pinia / i18n / toast / 全局组件），pinia 是 common-setup 里的单例
   void setupApp(app)
@@ -331,7 +337,7 @@ export function isSpaceDrawnPageMounted(): boolean {
 function syncRoute(): void {
   routeTimer = null
   const mid = parseSpaceMid()
-  const shouldOwn = Boolean(mid) && isSpaceOwnedPath()
+  const shouldOwn = Boolean(mid) && isSpaceOwnedPath() && !isNativePageRequested()
   const routeKey = spaceRouteKey()
 
   // 第 162 轮：同一个 mid 下从 /favlist 切到 /dynamic（或换 fid）也要重建页面，

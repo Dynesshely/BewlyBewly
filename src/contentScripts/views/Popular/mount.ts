@@ -28,6 +28,7 @@ import { createApp, nextTick, ref } from 'vue'
 import { AppPage } from '~/enums/appEnums'
 import { setupApp } from '~/logic/common-setup'
 import { injectCSS, scrollToTop } from '~/utils/dom'
+import { isNativePageRequested } from '~/utils/page'
 
 import { POPULAR_PAGE_ACTIVE_CLASS } from './constants'
 import PopularPage from './Popular.vue'
@@ -131,7 +132,7 @@ function createProvider(shell: HTMLElement, host: HTMLElement): BewlyAppProvider
 export function setupPopularPage(): void {
   if (current)
     return
-  if (!isPopularPage())
+  if (!isPopularPage() || isNativePageRequested())
     return
   if (!document.body) {
     document.addEventListener('DOMContentLoaded', () => setupPopularPage(), { once: true })

@@ -19,12 +19,14 @@ defineProps<{
   order: SearchOrderId
   duration: SearchDurationId
   tid: string
+  hasFilters: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'changeOrder', order: SearchOrderId): void
   (e: 'changeDuration', duration: SearchDurationId): void
   (e: 'changeTid', tid: string): void
+  (e: 'clearFilters'): void
 }>()
 
 const { t } = useSearchDrawnI18n()
@@ -53,7 +55,7 @@ function handleTidChange(event: Event) {
 
 <template>
   <section class="search-filters" :aria-label="t.filtersAria">
-    <div class="search-filters__row">
+    <div class="search-filters__row search-filters__row--wide">
       <span class="search-filters__label">{{ t.orderLabel }}</span>
       <div class="search-filters__chips" role="group" :aria-label="t.orderLabel">
         <button
@@ -70,7 +72,7 @@ function handleTidChange(event: Event) {
       </div>
     </div>
 
-    <div class="search-filters__row">
+    <div class="search-filters__row search-filters__row--wide">
       <span class="search-filters__label">{{ t.durationLabel }}</span>
       <div class="search-filters__chips" role="group" :aria-label="t.durationLabel">
         <button
@@ -87,7 +89,21 @@ function handleTidChange(event: Event) {
       </div>
     </div>
 
-    <div class="search-filters__row search-filters__row--select">
+    <label class="search-filters__field search-filters__field--compact">
+      <span class="search-filters__label">{{ t.orderLabel }}</span>
+      <select :value="order" @change="emit('changeOrder', ($event.target as HTMLSelectElement).value as SearchOrderId)">
+        <option v-for="option in orderOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+      </select>
+    </label>
+
+    <label class="search-filters__field search-filters__field--compact">
+      <span class="search-filters__label">{{ t.durationLabel }}</span>
+      <select :value="duration" @change="emit('changeDuration', ($event.target as HTMLSelectElement).value as SearchDurationId)">
+        <option v-for="option in durationOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+      </select>
+    </label>
+
+    <div class="search-filters__row search-filters__footer">
       <label class="search-filters__label" for="bewly-search-tid">{{ t.tidLabel }}</label>
       <div class="search-filters__select">
         <select
@@ -104,6 +120,14 @@ function handleTidChange(event: Event) {
         </select>
         <span class="search-filters__select-arrow i-mingcute:down-line" aria-hidden="true" />
       </div>
+      <button
+        v-if="hasFilters"
+        class="search-filters__clear"
+        type="button"
+        @click="emit('clearFilters')"
+      >
+        {{ t.emptyClearFilters }}
+      </button>
     </div>
   </section>
 </template>

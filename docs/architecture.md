@@ -16,8 +16,8 @@
 ## 构建产物
 
 - `extension/`：最终加载目录（manifest + dist）。
-- `extension/dist/contentScripts/index.global.js`：单个 IIFE 包（含全部组件）。
-- `extension/dist/contentScripts/style.css`：基础样式；页面级样式单独输出到
+- `extension/dist/contentScripts/loader.js` 加载 `extension/dist/contentScripts/esm/index.js`。
+- `extension/dist/contentScripts/esm/style.css`：基础样式；页面级样式单独输出到
   `extension/dist/styles/pages/*.css`，运行时按 URL 注入。
 - `extension.zip`：`pnpm run pack:zip` 产出，供加载未打包扩展使用。
 
@@ -40,9 +40,10 @@ content script 调用 `api.*` → `browser.runtime.sendMessage({ contentScriptQu
 - `src/background/messageListeners/api/index.ts` 在启动时注册 `onMessage`。
   **注意**：必须直接注册，不能依赖 `onConnect` 回调（内容脚本的 `sendMessage`
   不会建立端口，否则监听器永远不注册、所有接口返回 `undefined`）。
-- 监听器返回 `true` 保持消息通道，异步 `sendResponse` 返回结果；失败时返回 `undefined`。
-- content script 侧在 `src/utils/api.ts` 有 3 秒超时与一次重试，失败会
-  `console.warn`，便于发现类似"接口静默失败"的问题。
+- 监听器返回 `true` 保持消息通道，异步 `sendResponse` 回复一次。B 站业务响应保留原样；
+  超时、消息通道、网络、HTTP 和无效响应通过 `transportError.kind` 区分。
+- `src/utils/api.ts` 在 3 秒内结束等待，不会重发消息。后台声明式请求在 2.8 秒时中止；
+  只有显式启用 `retryOnNetworkError` 的只读接口遇到网络错误才重试一次，共用同一截止时间。
 
 ## content script 拆分（已实现）
 
@@ -50,7 +51,7 @@ content script 调用 `api.*` → `browser.runtime.sendMessage({ contentScriptQu
 
 - `dist/contentScripts/loader.js`：主 content script（极简 IIFE），运行时
   `import(chrome.runtime.getURL('dist/contentScripts/esm/index.js'))` 加载 ESM bundle。
-- `dist/contentScripts/esm/index.js`：ESM 主 bundle（约 804 KB，原 IIFE 约 1.03 MB）。
+- `dist/contentScripts/esm/index.js`：ESM 主入口，负责共享 UI 和页面接线。
 - `dist/contentScripts/esm/chunks/*.js`：冷路径与第三方依赖的按需 chunk
   （如 `Settings-*.js`、`Home-*.js`、`vue.runtime-*.js`、`vuedraggable-*.js`）。
 - `dist/contentScripts/esm/style.css`：基础样式（manifest 注入）。
@@ -68,6 +69,9 @@ content script 调用 `api.*` → `browser.runtime.sendMessage({ contentScriptQu
   `!./Settings/**` 排除设置面板；
 - 设置面板由 `App.vue` 通过 `defineAsyncComponent(() => import('~/components/Settings/Settings.vue'))`
   按需加载，因此其子组件自动进入独立 chunk。
+- 播放页、搜索和用户空间由 `src/contentScripts/pageModules.ts` 在匹配 URL 后动态导入。
+  搜索与空间的原生增强只在自绘未接管时加载。站内进入播放页会触发同一个加载入口，
+  抽屉 iframe 保留 URL 轮询兜底。
 - 后续可继续把其他低频面板（关于页、更改壁纸等）纳入同样的异步加载策略。
 
 ### 注意

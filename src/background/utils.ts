@@ -1,33 +1,13 @@
-// 对于fetch的常见后处理
-// 1. 直接返回data
-// 2. json化后返回data
-
 import type Browser from 'webextension-polyfill'
+import browser from 'webextension-polyfill'
+import { apiTransportFailure } from '../utils/apiTransport'
 
-type FetchAfterHandler = ((data: Response) => Promise<any>) | ((data: any) => any)
+const REQUEST_TIMEOUT = 2800
 
-function toJsonHandler(data: Response): Promise<any> {
-  return data.json()
-}
-function toData(data: Promise<any>): Promise<any> {
-  return data
-}
-
-// if need sendResponse, use this
-// return a FetchAfterHandler function
-function sendResponseHandler(sendResponse: (...args: any[]) => any) {
-  return (data: any) => sendResponse(data)
-}
-
-// 定义后处理流
-const AHS: {
-  J_D: FetchAfterHandler[]
-  J_S: FetchAfterHandler[]
-  S: FetchAfterHandler[]
-} = {
-  J_D: [toJsonHandler, toData],
-  J_S: [toJsonHandler, sendResponseHandler],
-  S: [sendResponseHandler],
+const AHS = {
+  J_D: [
+    (response: Response) => response.json(),
+  ],
 }
 
 interface Message {
@@ -35,140 +15,129 @@ interface Message {
   [key: string]: any
 }
 
-interface _FETCH {
-  method: string
-  headers?: {
-    [key: string]: any
-  }
-  body?: any
-}
-
 interface API {
   url: string
-  _fetch: _FETCH
-  params?: {
-    [key: string]: any
+  _fetch: {
+    method: string
+    headers?: Record<string, string>
+    body?: any
   }
-  afterHandle: ((response: Response) => Response | Promise<Response>)[]
+  params?: Record<string, any>
+  afterHandle: ((value: any) => unknown)[]
+  /** 仅对明确只读的接口开启；历史上有 GET 接口会修改状态。 */
+  retryOnNetworkError?: boolean
 }
-// 重载API 可以为函数
-type APIFunction = (message: Message, sender?: any, sendResponse?: (...args: any[]) => any) => any
-export type APIType = API | APIFunction
-interface APIMAP {
-  [key: string]: APIType
-}
-// 工厂函数API_LISTENER_FACTORY
-function apiListenerFactory(API_MAP: APIMAP) {
-  return (message: unknown, sender?: Browser.Runtime.MessageSender, sendResponse?: (...args: any[]) => any) => {
-    // webextension-polyfill 0.12 起 onMessage 回调参数类型为 unknown
-    const msg = message as Message
-    const contentScriptQuery = msg.contentScriptQuery
-    // 检测是否有contentScriptQuery
-    if (!contentScriptQuery || !API_MAP[contentScriptQuery]) {
-      console.error(`Cannot find this contentScriptQuery: ${contentScriptQuery}`)
+
+type APIFunction = (message: Message, sender?: Browser.Runtime.MessageSender, sendResponse?: (response: unknown) => void) => unknown
+type APIMAP = Record<string, API | APIFunction>
+
+function apiListenerFactory(apiMap: APIMAP) {
+  return (message: unknown, sender?: Browser.Runtime.MessageSender, sendResponse?: (response: unknown) => void) => {
+    const msg = message as Message | null
+    const query = msg?.contentScriptQuery
+    if (!msg || typeof query !== 'string' || !Object.hasOwn(apiMap, query))
       return false
+
+    const api = apiMap[query]
+    const reportFailure = () => {
+      console.warn(`[bewly] Background API failed: ${query}`)
+      sendResponse?.(apiTransportFailure('internal'))
     }
-    if (typeof API_MAP[contentScriptQuery] === 'function') {
-      ;(API_MAP[contentScriptQuery] as APIFunction)(msg, sender, sendResponse)
+    if (typeof api === 'function') {
+      void Promise.resolve().then(() => api(msg, sender, sendResponse)).catch(reportFailure)
       return true
     }
 
-    const api = API_MAP[contentScriptQuery] as API
-
-    // MV3 下必须显式 return true 保持消息通道，再异步 sendResponse；
-    // 只返回 Promise 时 webextension-polyfill 可能拿不到结果
-
-    const senderStoreId = sender?.tab?.cookieStoreId
+    // MV3 下显式 return true 保持消息通道；声明式 API 统一在这里回复一次。
+    const storeId = sender?.tab?.cookieStoreId
     // eslint-disable-next-line node/prefer-global/process
-    if (process.env.FIREFOX && senderStoreId) {
-      browser.cookies.getAll({ storeId: senderStoreId })
-        .then(cookies => doRequest(msg, api, sendResponse, cookies))
-        .then((data: any) => sendResponse?.(data))
-        .catch((e: any) => {
-          console.error(e)
-          sendResponse?.(undefined)
-        })
-      return true
-    }
-
-    doRequest(msg, api, sendResponse)
-      ?.then((data: any) => sendResponse?.(data))
-      .catch((e: any) => {
-        console.error(e)
-        sendResponse?.(undefined)
-      })
+    const response = process.env.FIREFOX && storeId
+      ? browser.cookies.getAll({ storeId }).then(cookies => doRequest(msg, api, cookies))
+      : doRequest(msg, api)
+    void response.then(data => sendResponse?.(data), reportFailure)
     return true
   }
 }
 
-function doRequest(message: Message, api: API, sendResponse?: (...args: any[]) => any, cookies?: Browser.Cookies.Cookie[]) {
+async function fetchResponse(url: string, options: RequestInit, canRetry: boolean): Promise<Response> {
   try {
-    let { contentScriptQuery, ...rest } = message
-    // rest above two part body or params
-    rest = rest || {}
-
-    let { _fetch, url, params = {}, afterHandle } = api
-    const { method, headers = {}, body } = _fetch as _FETCH
-    const isGET = method.toLocaleLowerCase() === 'get'
-    // merge params and body
-    const targetParams = Object.assign({}, params)
-    let targetBody = Object.assign({}, body)
-    Object.keys(rest).forEach((key) => {
-      if (body && body[key] !== undefined)
-        targetBody[key] = rest[key]
-      else
-        targetParams[key] = rest[key]
-    })
-
-    // generate params
-    if (Object.keys(targetParams).length) {
-      const urlParams = new URLSearchParams()
-      for (const key in targetParams)
-        targetParams[key] && urlParams.append(key, targetParams[key])
-      url += `?${urlParams.toString()}`
-    }
-    // generate body
-    if (!isGET) {
-      targetBody = (headers && headers['Content-Type'] && headers['Content-Type'].includes('application/x-www-form-urlencoded'))
-        ? new URLSearchParams(targetBody)
-        : JSON.stringify(targetBody)
-    }
-    // generate cookies
-    if (cookies) {
-      const cookieStr = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
-      headers['firefox-multi-account-cookie'] = cookieStr
-    }
-    // get cant take body
-    const fetchOpt = { method, headers }
-    !isGET && Object.assign(fetchOpt, { body: targetBody })
-    // fetch and after handle
-    let baseFunc = fetch(url, {
-      ...fetchOpt,
-    })
-    afterHandle.forEach((func) => {
-      if (func.name === sendResponseHandler.name && sendResponse)
-        // sendResponseHandler 是一个特殊的后处理函数，需要传入sendResponse
-        baseFunc = baseFunc.then(sendResponseHandler(sendResponse))
-      else
-        baseFunc = baseFunc.then(func)
-    })
-    baseFunc.catch(console.error)
-    return baseFunc
+    return await fetch(url, options)
   }
-  catch (e) {
-    console.error(e)
+  catch (error) {
+    if (!canRetry || options.signal?.aborted)
+      throw error
+    return fetch(url, options)
   }
 }
 
-export {
-  type _FETCH,
-  AHS,
-  type API,
-  apiListenerFactory,
-  type APIMAP,
-  type FetchAfterHandler,
-  type Message,
-  sendResponseHandler,
-  toData,
-  toJsonHandler,
+function hasResultCode(value: unknown): value is { code: number } {
+  return typeof value === 'object' && value !== null && 'code' in value
+    && typeof value.code === 'number' && Number.isFinite(value.code)
 }
+
+async function doRequest(message: Message, api: API, cookies?: Browser.Cookies.Cookie[]) {
+  const { contentScriptQuery, ...rest } = message
+  const { method, headers, body } = api._fetch
+  const isGet = method.toLowerCase() === 'get'
+  const targetParams = { ...api.params }
+  const targetBody = { ...body }
+  for (const key of Object.keys(rest)) {
+    if (body && body[key] !== undefined)
+      targetBody[key] = rest[key]
+    else
+      targetParams[key] = rest[key]
+  }
+
+  let url = api.url
+  if (Object.keys(targetParams).length) {
+    const params = new URLSearchParams()
+    for (const key of Object.keys(targetParams)) {
+      if (targetParams[key])
+        params.append(key, targetParams[key])
+    }
+    url += `?${params.toString()}`
+  }
+
+  const requestHeaders = { ...headers }
+  if (cookies)
+    requestHeaders['firefox-multi-account-cookie'] = cookies.map(cookie => `${cookie.name}=${cookie.value}`).join('; ')
+  const controller = new AbortController()
+  const options: RequestInit = { method, headers: requestHeaders, signal: controller.signal }
+  if (!isGet) {
+    options.body = requestHeaders['Content-Type']?.includes('application/x-www-form-urlencoded')
+      ? new URLSearchParams(targetBody)
+      : JSON.stringify(targetBody)
+  }
+
+  // 读接口的可选重试和正文读取共用同一个截止时间。
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT)
+  try {
+    let response: Response
+    try {
+      response = await fetchResponse(url, options, isGet && api.retryOnNetworkError === true)
+    }
+    catch {
+      return apiTransportFailure(controller.signal.aborted ? 'timeout' : 'network')
+    }
+
+    try {
+      let result: unknown = response
+      for (const handle of api.afterHandle)
+        result = await handle(result)
+      if (hasResultCode(result) && (response.ok || result.code !== 0))
+        return result
+    }
+    catch {
+      if (controller.signal.aborted)
+        return apiTransportFailure('timeout')
+    }
+    return response.ok
+      ? apiTransportFailure('invalid-response')
+      : apiTransportFailure('http', response.status)
+  }
+  finally {
+    clearTimeout(timer)
+  }
+}
+
+export { AHS, apiListenerFactory, type APIMAP }

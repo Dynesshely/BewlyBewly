@@ -21,16 +21,21 @@
  */
 import type { SearchDurationId, SearchOrderId } from './constants'
 import type { SearchApiItem, SearchFiltersState, SearchPageBridge, SearchRouteState } from './types'
+import type { SearchVisit } from './visit'
+import type { ScrollAnchor } from '~/utils/scrollAnchor'
 import BackToTopButton from '~/components/BackToTopButton/BackToTopButton.vue'
+import ErrorState from '~/components/Feedback/ErrorState.vue'
 import { useBewlyApp } from '~/composables/useAppProvider'
 import { useBackToTopButton } from '~/composables/useBackToTopButton'
 import { useDrawnPageKeyboardNav } from '~/composables/useDrawnPageKeyboardNav'
 import { useListPageActions } from '~/composables/useListPageActions'
+import { settings } from '~/logic'
 import { numFormatter } from '~/utils/dataFormatter'
+import { captureScrollAnchor, restoreScrollAnchor } from '~/utils/scrollAnchor'
 import SearchBar from './components/SearchBar.vue'
 import SearchFilters from './components/SearchFilters.vue'
 import SearchVideoGrid from './components/SearchVideoGrid.vue'
-import { SEARCH_PAGE_BRIDGE_KEY, SEARCH_PAGE_SPAN } from './constants'
+import { SEARCH_DRAWN_ROOT_ID, SEARCH_PAGE_BRIDGE_KEY, SEARCH_PAGE_SPAN } from './constants'
 import { fetchSearchVideos } from './fetcher'
 import { useSearchDrawnI18n } from './searchDrawnI18n'
 import {
@@ -42,6 +47,7 @@ import {
   parseSearchRoute,
   toPageTokens,
 } from './utils'
+import { getSearchVisitKey, readSearchVisit, saveSearchVisit } from './visit'
 
 const props = defineProps<{
   initialKeyword: string
@@ -51,10 +57,12 @@ const props = defineProps<{
   initialItems: SearchApiItem[]
   initialTotal: number
   initialNumPages: number
+  initialVisit?: SearchVisit
+  initialVisitKey?: string
 }>()
 
 const { t } = useSearchDrawnI18n()
-const { handleBackToTop } = useBewlyApp()
+const { handleBackToTop, scrollbarRef } = useBewlyApp()
 
 /** 命中数的接口上限：超过 1000 条时接口只回 1000，展示成「1000 条以上」 */
 const RESULT_CAP = 1000
@@ -66,17 +74,36 @@ const tid = ref<string>(props.initialFilters.tid)
 
 const page = ref<number>(props.initialPage)
 const loadedPage = ref<number>(props.initialPage)
-const items = ref<SearchApiItem[]>([...props.initialItems])
+const items = shallowRef<SearchApiItem[]>(props.initialItems)
 const total = ref<number>(props.initialTotal)
 const numPages = ref<number>(props.initialNumPages)
 const isLoading = ref<boolean>(false)
 const errorMessage = ref<string>('')
+const summaryRef = ref<HTMLElement>()
+const paginationRef = ref<HTMLElement>()
+const appendErrorRef = ref<HTMLElement>()
+let failedPage: number | undefined
+let visitKey = props.initialVisitKey
+let requestId = 0
+let pageHidden = false
+let suspendedFocusKey: string | undefined
+let suspendedPosition: ScrollAnchor | undefined
+let restoreFrame: number | undefined
+const CARD_KEY = 'data-search-card'
+const CARD_SELECTOR = `[${CARD_KEY}]`
+const restoreInputs = [
+  'wheel',
+  'touchstart',
+  'pointerdown',
+  'keydown',
+] as const
 
 const filters = computed<SearchFiltersState>(() => ({
   order: order.value,
   duration: duration.value,
   tid: tid.value,
 }))
+const hasFilters = computed(() => order.value !== 'totalrank' || duration.value !== '' || tid.value !== '')
 
 const route = computed<SearchRouteState>(() => ({
   keyword: keyword.value,
@@ -85,7 +112,7 @@ const route = computed<SearchRouteState>(() => ({
 }))
 
 const pageTokens = computed(() => toPageTokens(page.value, numPages.value, SEARCH_PAGE_SPAN))
-const nativeUrl = computed(() => buildNativeSearchUrl(keyword.value, loadedPage.value))
+const nativeUrl = computed(() => buildNativeSearchUrl(keyword.value, loadedPage.value, filters.value))
 
 /** 命中数文案：接口上限 1000 时用「以上」措辞，避免显示成精确值 */
 const resultCountText = computed(() => {
@@ -99,6 +126,26 @@ const pageStatusText = computed(() =>
     .replace('{page}', String(page.value))
     .replace('{total}', String(numPages.value)),
 )
+
+onBeforeUnmount(() => {
+  if (!pageHidden)
+    rememberVisit()
+  requestId += 1
+  cancelScrollRestore()
+  window.removeEventListener('pagehide', onPageHide, true)
+  window.removeEventListener('pageshow', onPageShow)
+})
+
+const pageNav = useDrawnPageKeyboardNav({
+  cardSelector: `#${SEARCH_DRAWN_ROOT_ID} ${CARD_SELECTOR}`,
+  enabled: () => !isLoading.value,
+  openCard(card) {
+    const link = card.querySelector<HTMLAnchorElement>('a[href]')
+    if (link && settings.value.videoCardLinkOpenMode === 'currentTab')
+      card.focus({ preventScroll: true })
+    link?.click()
+  },
+})
 
 /**
  * 把当前状态写回地址栏。
@@ -114,6 +161,7 @@ function writeUrl(push: boolean) {
       history.pushState(history.state, '', url)
     else
       history.replaceState(history.state, '', url)
+    visitKey = getSearchVisitKey(route.value, push)
   }
   catch {
     // 地址栏不是必须的：写不进去只影响刷新后的落点，页面照常用
@@ -123,42 +171,67 @@ function writeUrl(push: boolean) {
 /**
  * 拉取指定页并替换列表。
  *
- * 失败时回退页码到「上一次成功加载的页」，避免地址栏 / 页码显示成没拉到的那一页。
+ * 翻页成功后才写入历史，失败时保留当前页及其地址。
  */
-async function load(targetPage: number) {
+async function load(targetPage: number, { keepError = false, navigate = false } = {}) {
+  const request = ++requestId
+  const active = document.activeElement
+  const navigationFocus = navigate && active?.matches(':focus-visible')
+    && (paginationRef.value?.contains(active) || appendErrorRef.value?.contains(active))
+    ? active
+    : null
+  function moveFocus(target: () => HTMLElement | undefined) {
+    if (!navigationFocus)
+      return
+    void nextTick(() => {
+      if (request === requestId && (document.activeElement === navigationFocus || document.activeElement === document.body))
+        target()?.focus({ preventScroll: true })
+    })
+  }
+  cancelScrollRestore()
   isLoading.value = true
-  errorMessage.value = ''
+  if (!keepError) {
+    errorMessage.value = ''
+    failedPage = undefined
+  }
   try {
     const result = await fetchSearchVideos(keyword.value, targetPage, filters.value)
+    if (request !== requestId)
+      return
+    pageNav.clear()
     items.value = result.items
     total.value = result.total
     numPages.value = result.numPages
+    const requestedPage = page.value
     loadedPage.value = result.page || targetPage
     page.value = loadedPage.value
     errorMessage.value = ''
-    // 页码被接口钳制（请求页超出 numPages）时，把地址栏也改回真实页，
-    // 否则刷新 / 分享链接会一直指向一个不存在的页码
-    if (targetPage !== loadedPage.value)
-      writeUrl(false)
+    failedPage = undefined
+    if (requestedPage !== loadedPage.value)
+      writeUrl(navigate)
+    if (navigate) {
+      handleBackToTop()
+      moveFocus(() => summaryRef.value)
+    }
   }
   catch (error) {
+    if (request !== requestId)
+      return
+    failedPage = targetPage
     errorMessage.value = error instanceof Error
       ? error.message
       : String(error)
-    // 翻页失败：退回上一次成功加载的页（列表内容还是那一页的）
-    if (page.value !== loadedPage.value) {
-      page.value = loadedPage.value
-      writeUrl(false)
-    }
+    moveFocus(() => appendErrorRef.value?.querySelector<HTMLButtonElement>('button') ?? undefined)
   }
   finally {
-    isLoading.value = false
+    if (request === requestId)
+      isLoading.value = false
   }
 }
 
 /** 跳页（页码按钮 / 上一页 / 下一页） */
 function goPage(target: number) {
-  if (isLoading.value || target === page.value)
+  if (isLoading.value || !Number.isInteger(target) || target === page.value)
     return
   const max = numPages.value > 0
     ? numPages.value
@@ -166,10 +239,15 @@ function goPage(target: number) {
   if (target < 1 || target > max)
     return
 
-  page.value = target
-  writeUrl(true)
-  handleBackToTop()
-  void load(target)
+  rememberVisit()
+  void load(target, { navigate: true })
+}
+
+function selectPage(event: Event) {
+  const select = event.target as HTMLSelectElement
+  const target = Number(select.value)
+  select.value = String(page.value)
+  goPage(target)
 }
 
 /** 换关键词：整表重置后从第 1 页拉 */
@@ -178,6 +256,7 @@ function submitKeyword(next: string) {
   if (!value || value === keyword.value)
     return
 
+  rememberVisit()
   keyword.value = value
   page.value = 1
   loadedPage.value = 1
@@ -224,7 +303,10 @@ function changeTid(next: string) {
 
 /** 重试当前页（错误态 / 行内错误都走它） */
 function retry() {
-  void load(page.value)
+  if (isLoading.value)
+    return
+  const target = failedPage ?? page.value
+  void load(target, { keepError: true, navigate: target !== page.value })
 }
 
 /**
@@ -234,13 +316,15 @@ function retry() {
  * 让用户自己一个个点回去是纯粹的额外心智负担，这里给一个「一键放宽」。
  */
 function clearFilters() {
-  const changed = order.value !== 'totalrank' || duration.value !== '' || tid.value !== ''
+  if (!hasFilters.value)
+    return
+  const keyboard = document.activeElement?.matches(':focus-visible')
   order.value = 'totalrank'
   duration.value = ''
   tid.value = ''
-  if (!changed)
-    return
   resetForFilters()
+  if (keyboard)
+    void nextTick(() => summaryRef.value?.focus({ preventScroll: true }))
 }
 
 /** 覆盖层的「刷新」动作 / 外部调用：重拉当前页 */
@@ -256,40 +340,135 @@ function reload() {
  */
 function syncRoute(next?: SearchRouteState) {
   const target = next ?? parseSearchRoute()
-  if (isSameRoute(target, route.value))
+  const targetKey = getSearchVisitKey(target)
+  if (isSameRoute(target, route.value) && visitKey === targetKey)
     return
 
-  const keywordChanged = target.keyword !== keyword.value
+  rememberVisit()
+  const request = ++requestId
+  visitKey = targetKey
   keyword.value = target.keyword
   order.value = target.filters.order
   duration.value = target.filters.duration
   tid.value = target.filters.tid
   page.value = target.page
 
-  if (keywordChanged) {
-    // 换了关键词就是另一份结果集，先清空避免旧内容闪在下面
-    items.value = []
-    total.value = 0
-    numPages.value = 0
-    loadedPage.value = 1
-    handleBackToTop()
+  pageNav.clear()
+  const visit = readSearchVisit(visitKey)
+  if (visit) {
+    items.value = visit.items
+    total.value = visit.total
+    numPages.value = visit.numPages
+    loadedPage.value = visit.page
+    isLoading.value = false
+    errorMessage.value = ''
+    failedPage = undefined
+    void nextTick(() => {
+      if (request === requestId)
+        restoreVisit(visit)
+    })
+    return
   }
 
+  items.value = []
+  total.value = 0
+  numPages.value = 0
+  loadedPage.value = target.page
+  if (scrollbarRef.value)
+    scrollbarRef.value.scrollTop = 0
   void load(target.page)
 }
 
-// #region 键盘导航（J ↓ / K ↑ / Enter / Esc / Home / End）
-//
-// 注册表 search scope 登记了这四个动作、命令面板也标了「当前页可用」，
-// 但此前没有任何实现（真机按 J / ↓ 高亮不动）。翻页 / 换关键词 / 换筛选都会整体替换
-// 列表，下标会越界，所以三处状态变化后都收敛一次。
-const pageNav = useDrawnPageKeyboardNav()
+function rememberVisit(persist = false) {
+  const shell = scrollbarRef.value as HTMLElement | null
+  if (!visitKey || !shell || isLoading.value || errorMessage.value)
+    return
+  const focused = document.activeElement
+  const focusKey = focused && shell.contains(focused) && focused.matches(':focus-visible')
+    ? focused.closest<HTMLElement>(CARD_SELECTOR)?.dataset.searchCard
+    : undefined
+  const position = captureScrollAnchor(shell, CARD_KEY)
+  if (persist) {
+    suspendedFocusKey = focusKey
+    suspendedPosition = position
+  }
+  saveSearchVisit(visitKey, {
+    items: items.value,
+    total: total.value,
+    numPages: numPages.value,
+    page: loadedPage.value,
+    position,
+    activeKey: pageNav.current()?.dataset.searchCard,
+    focusKey,
+  }, persist)
+}
 
-watch([
-  () => page.value,
-  () => keyword.value,
-], () => pageNav.reconcile())
-// #endregion
+function restoreFocus(key?: string) {
+  const shell = scrollbarRef.value as HTMLElement | null
+  if (typeof key === 'string' && document.activeElement === document.body)
+    shell?.querySelector<HTMLElement>(`[${CARD_KEY}="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
+}
+
+function cancelScrollRestore() {
+  if (restoreFrame !== undefined)
+    window.cancelAnimationFrame(restoreFrame)
+  restoreFrame = undefined
+  for (const event of restoreInputs)
+    window.removeEventListener(event, cancelScrollRestore, true)
+}
+
+function restorePosition(shell: HTMLElement, position: ScrollAnchor) {
+  cancelScrollRestore()
+  restoreScrollAnchor(shell, CARD_KEY, position)
+  // 离屏卡片进入视口后会从占位高度切到实际高度，等布局生效再校正。
+  for (const event of restoreInputs)
+    window.addEventListener(event, cancelScrollRestore, { capture: true, passive: true })
+  restoreFrame = window.requestAnimationFrame(() => {
+    restoreFrame = window.requestAnimationFrame(() => {
+      cancelScrollRestore()
+      restoreScrollAnchor(shell, CARD_KEY, position)
+    })
+  })
+}
+
+function restoreVisit(visit: SearchVisit) {
+  const shell = scrollbarRef.value as HTMLElement | null
+  if (!shell)
+    return
+  restorePosition(shell, visit.position)
+  if (typeof visit.activeKey === 'string') {
+    const card = shell.querySelector<HTMLElement>(`[${CARD_KEY}="${CSS.escape(visit.activeKey)}"]`)
+    if (card)
+      pageNav.restore(card)
+  }
+  restoreFocus(visit.focusKey)
+}
+
+function onResultClick(event: MouseEvent) {
+  if (event.defaultPrevented || event.button !== 0 || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey)
+    return
+  const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href]')
+  if (link && (link.target === '_top' || link.target === '_self') && link.closest(CARD_SELECTOR))
+    rememberVisit(true)
+}
+
+function onPageHide() {
+  cancelScrollRestore()
+  rememberVisit(true)
+  pageHidden = true
+}
+
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) {
+    pageHidden = false
+    const shell = scrollbarRef.value as HTMLElement | null
+    if (shell && suspendedPosition)
+      restorePosition(shell, suspendedPosition)
+    restoreFocus(suspendedFocusKey)
+    suspendedFocusKey = undefined
+    suspendedPosition = undefined
+  }
+}
 
 // #region 回到顶部
 //
@@ -320,6 +499,10 @@ onMounted(() => {
   // 不触发任何请求
   if (page.value !== parseSearchPage())
     writeUrl(false)
+  if (props.initialVisit)
+    restoreVisit(props.initialVisit)
+  window.addEventListener('pagehide', onPageHide, { capture: true })
+  window.addEventListener('pageshow', onPageShow)
 })
 
 defineExpose({ syncRoute, reload })
@@ -335,13 +518,22 @@ defineExpose({ syncRoute, reload })
       :order="order"
       :duration="duration"
       :tid="tid"
+      :has-filters="hasFilters"
       @change-order="changeOrder"
       @change-duration="changeDuration"
       @change-tid="changeTid"
+      @clear-filters="clearFilters"
     />
 
-    <p v-if="total > 0" class="search-drawn-summary" role="status">
-      {{ resultCountText }}
+    <p
+      v-show="isLoading || !errorMessage || items.length"
+      ref="summaryRef"
+      class="search-drawn-summary"
+      role="status"
+      tabindex="-1"
+    >
+      {{ isLoading ? t.loading : resultCountText }}
+      <span v-if="!isLoading && numPages > 1"> · {{ pageStatusText }}</span>
     </p>
 
     <SearchVideoGrid
@@ -349,48 +541,69 @@ defineExpose({ syncRoute, reload })
       :is-loading="isLoading"
       :error-message="errorMessage"
       :native-url="nativeUrl"
+      :has-filters="hasFilters"
       @retry="retry"
       @clear-filters="clearFilters"
+      @click="onResultClick"
     />
 
     <!-- 翻页失败但已有列表：保留卡片，只在下方提示 + 重试 -->
-    <p v-if="items.length && errorMessage" class="search-drawn-inline-error" role="alert">
-      {{ errorMessage }}
-      <button class="search-drawn-inline-error__retry" type="button" @click="retry">
-        {{ t.retry }}
-      </button>
-    </p>
+    <div v-if="items.length && errorMessage" ref="appendErrorRef">
+      <ErrorState
+        compact
+        :title="t.errorTitle"
+        :message="errorMessage"
+        :retry-label="t.retry"
+        :busy="isLoading"
+        @retry="retry"
+      />
+    </div>
 
-    <nav v-if="numPages > 1" class="search-pagination" :aria-label="t.pageAria">
+    <nav v-if="numPages > 1" ref="paginationRef" class="search-pagination" :aria-label="t.pageAria">
       <button
         class="search-pagination__step"
         type="button"
-        :disabled="page <= 1 || isLoading"
+        :disabled="page <= 1"
+        :aria-disabled="isLoading || undefined"
         @click="goPage(page - 1)"
       >
         {{ t.prevPage }}
       </button>
 
-      <template v-for="token in pageTokens" :key="typeof token === 'string' ? token : token">
-        <span v-if="isGapToken(token)" class="search-pagination__gap" aria-hidden="true">…</span>
-        <button
-          v-else
-          class="search-pagination__page"
-          :class="{ 'is-active': token === page }"
-          type="button"
-          :aria-current="token === page ? 'page' : undefined"
-          :aria-label="t.goPage.replace('{page}', String(token))"
-          :disabled="isLoading"
-          @click="goPage(Number(token))"
-        >
-          {{ token }}
-        </button>
-      </template>
+      <div class="search-pagination__pages">
+        <template v-for="token in pageTokens" :key="token">
+          <span v-if="isGapToken(token)" class="search-pagination__gap" aria-hidden="true">…</span>
+          <button
+            v-else
+            class="search-pagination__page"
+            :class="{ 'is-active': token === page }"
+            type="button"
+            :aria-current="token === page ? 'page' : undefined"
+            :aria-label="t.goPage.replace('{page}', String(token))"
+            :aria-disabled="isLoading || undefined"
+            @click="goPage(token)"
+          >
+            {{ token }}
+          </button>
+        </template>
+      </div>
+      <select
+        class="search-pagination__picker"
+        :value="page"
+        :aria-label="t.pageAria"
+        :aria-disabled="isLoading || undefined"
+        @change="selectPage"
+      >
+        <option v-for="number in Math.min(numPages, RESULT_CAP)" :key="number" :value="number">
+          {{ t.pageStatus.replace('{page}', String(number)).replace('{total}', String(numPages)) }}
+        </option>
+      </select>
 
       <button
         class="search-pagination__step"
         type="button"
-        :disabled="page >= numPages || isLoading"
+        :disabled="page >= numPages"
+        :aria-disabled="isLoading || undefined"
         @click="goPage(page + 1)"
       >
         {{ t.nextPage }}

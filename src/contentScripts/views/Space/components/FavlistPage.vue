@@ -18,11 +18,13 @@ import EmptyState from '~/components/Feedback/EmptyState.vue'
 import ErrorState from '~/components/Feedback/ErrorState.vue'
 import VideoCard from '~/components/VideoCard/VideoCard.vue'
 import VideoCardSkeleton from '~/components/VideoCard/VideoCardSkeleton.vue'
+import { useBewlyApp } from '~/composables/useAppProvider'
 import { numFormatter } from '~/utils/dataFormatter'
+import { buildNativePageUrl } from '~/utils/page'
 import { DEFAULT_FAV_ORDER } from '../constants'
 import { fetchFavResources, fetchSpaceFavFolders } from '../fetcher'
 import { useSpaceI18n } from '../i18n'
-import { toFavFolderCard, toFavVideoCard } from '../utils'
+import { normalizeUrl, toFavFolderCard, toFavVideoCard } from '../utils'
 
 const props = defineProps<{
   mid: number
@@ -30,21 +32,27 @@ const props = defineProps<{
   initialFid?: number | null
 }>()
 
+const emit = defineEmits<{ routeChange: [] }>()
 const { t } = useSpaceI18n()
-
+const { scrollbarRef, handleBackToTop } = useBewlyApp()
 const folders = ref<FavFolderCard[]>([])
 const activeFid = ref<number | null>(props.initialFid ?? null)
-const items = ref<ReturnType<typeof toFavVideoCard>[]>([])
-const page = ref(1)
-const hasMore = ref(true)
+const items = shallowRef<ReturnType<typeof toFavVideoCard>[]>([])
+let page = 1
+const hasMore = ref(false)
+const loaded = ref(false)
 const total = ref(0)
 const order = ref<FavOrderId>(DEFAULT_FAV_ORDER)
 const keyword = ref('')
 const isLoading = ref(false)
-const isLoadingFolders = ref(true)
-const errorMessage = ref('')
+const isLoadingFolders = ref(false)
+const failure = ref<{ pageNumber: number, message: string }>()
 const foldersError = ref('')
 const favInfo = ref<{ title?: string, cover?: string, media_count?: number, attr?: number } | null>(null)
+const sentinel = ref<HTMLElement | null>(null)
+let observer: IntersectionObserver | undefined
+let requestId = 0
+let disposed = false
 
 const visibleItems = computed(() => {
   const kw = keyword.value.trim().toLowerCase()
@@ -54,7 +62,16 @@ const visibleItems = computed(() => {
 })
 
 const activeFolder = computed(() => folders.value.find(f => f.id === activeFid.value) ?? null)
-const totalText = computed(() => t.value.favItemCount.replace('{count}', numFormatter(total.value || items.value.length).trim()))
+const cover = computed(() => normalizeUrl(favInfo.value?.cover))
+const totalText = computed(() => t.value.favItemCount.replace('{count}', numFormatter(loaded.value
+  ? total.value
+  : (activeFolder.value?.count ?? 0)).trim()))
+const nativeUrl = computed(() => {
+  const url = new URL(location.href)
+  if (activeFid.value)
+    url.searchParams.set('fid', String(activeFid.value))
+  return buildNativePageUrl(url)
+})
 
 const orderOptions = computed(() => [
   { id: 'mtime' as FavOrderId, label: t.value.favOrderRecent },
@@ -63,72 +80,109 @@ const orderOptions = computed(() => [
 ])
 
 async function loadFolders() {
+  if (isLoadingFolders.value || disposed)
+    return
   isLoadingFolders.value = true
-  foldersError.value = ''
   try {
     const list = await fetchSpaceFavFolders(props.mid)
+    if (disposed)
+      return
     folders.value = list
       .map(item => toFavFolderCard(item, props.mid))
       .filter((card): card is FavFolderCard => card !== null)
+    foldersError.value = ''
     if (!activeFid.value && folders.value.length)
-      activeFid.value = folders.value[0].id
+      selectFolder(folders.value[0].id)
   }
   catch (error) {
-    foldersError.value = error instanceof Error
-      ? error.message
-      : String(error)
+    if (!disposed) {
+      foldersError.value = error instanceof Error
+        ? error.message
+        : String(error)
+    }
   }
   finally {
     isLoadingFolders.value = false
   }
 }
 
-async function loadPage(next: number, reset = false) {
-  if (!activeFid.value || isLoading.value)
+async function loadPage(next: number) {
+  if (!activeFid.value || disposed)
     return
+  const request = ++requestId
   isLoading.value = true
-  if (reset)
-    errorMessage.value = ''
   try {
     const result = await fetchFavResources(activeFid.value, next, order.value)
+    if (request !== requestId)
+      return
+    const previous = next === 1
+      ? []
+      : items.value
+    const seen = new Set(previous.map(card => card.bvid || card.id))
     const mapped = result.items
       .filter(item => item.type === 2 || item.bvid)
       .map(toFavVideoCard)
-    items.value = reset
-      ? mapped
-      : [
-          ...items.value,
-          ...mapped.filter(next => !items.value.some(prev => prev.bvid && prev.bvid === next.bvid)),
-        ]
-    page.value = next
-    hasMore.value = result.hasMore
-    total.value = result.total
-    if (result.info)
-      favInfo.value = result.info
+      .filter((card) => {
+        const key = card.bvid || card.id
+        if (seen.has(key))
+          return false
+        seen.add(key)
+        return true
+      })
+    if (next === 1 || mapped.length) {
+      items.value = [
+        ...previous,
+        ...mapped,
+      ]
+    }
+
+    page = next
+    hasMore.value = result.hasMore && result.items.length > 0
+    total.value = result.info?.media_count === undefined
+      ? (activeFolder.value?.count ?? Math.max(result.total, items.value.length))
+      : result.total
+    if (next === 1 || result.info)
+      favInfo.value = result.info ?? null
+    failure.value = undefined
+    loaded.value = true
   }
   catch (error) {
-    errorMessage.value = error instanceof Error
-      ? error.message
-      : String(error)
+    if (request === requestId) {
+      failure.value = {
+        pageNumber: next,
+        message: error instanceof Error
+          ? error.message
+          : String(error),
+      }
+    }
   }
   finally {
-    isLoading.value = false
+    if (request === requestId)
+      isLoading.value = false
   }
+}
+
+function resetItems() {
+  items.value = []
+  hasMore.value = false
+  loaded.value = false
+  failure.value = undefined
+  handleBackToTop()
+  void loadPage(1)
 }
 
 function selectFolder(id: number) {
   if (id === activeFid.value)
     return
   activeFid.value = id
-  page.value = 1
-  hasMore.value = true
   favInfo.value = null
   keyword.value = ''
-  void loadPage(1, true)
+  resetItems()
   try {
     const url = new URL(location.href)
     url.searchParams.set('fid', String(id))
     history.replaceState(history.state, '', `${url.pathname}${url.search}${url.hash}`)
+    emit('routeChange')
   }
   catch {}
 }
@@ -137,45 +191,48 @@ function selectOrder(next: FavOrderId) {
   if (next === order.value)
     return
   order.value = next
-  page.value = 1
-  hasMore.value = true
-  void loadPage(1, true)
+  resetItems()
 }
 
 function loadMore() {
-  if (!hasMore.value || isLoading.value)
+  if (!hasMore.value || isLoading.value || failure.value)
     return
-  void loadPage(page.value + 1)
+  void loadPage(page + 1)
 }
 
 function retry() {
-  errorMessage.value = ''
-  void loadPage(1, true)
+  if (failure.value && !isLoading.value)
+    void loadPage(failure.value.pageNumber)
 }
 
 defineExpose({
-  reload: () => loadPage(1, true),
+  reload: () => {
+    if (!activeFid.value || foldersError.value)
+      void loadFolders()
+    if (activeFid.value && !isLoading.value)
+      void loadPage(1)
+  },
 })
 
-onMounted(async () => {
-  await loadFolders()
+onMounted(() => {
+  void loadFolders()
   if (activeFid.value)
-    void loadPage(1, true)
-  window.addEventListener('scroll', onWindowScroll, true)
+    void loadPage(1)
+
+  if (!sentinel.value || typeof IntersectionObserver === 'undefined')
+    return
+  observer = new IntersectionObserver((entries) => {
+    if (entries.some(entry => entry.isIntersecting))
+      loadMore()
+  }, { root: scrollbarRef.value as HTMLElement | null, rootMargin: '0px 0px 300px' })
+  observer.observe(sentinel.value)
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('scroll', onWindowScroll, true)
+  disposed = true
+  ++requestId
+  observer?.disconnect()
 })
-
-/** 兜底翻页：滚动容器可能不是 window（覆盖层 shell），两条路都监听 */
-function onWindowScroll(): void {
-  if (!hasMore.value || isLoading.value || errorMessage.value)
-    return
-  const doc = document.documentElement
-  if (doc.scrollHeight - doc.scrollTop - doc.clientHeight < 600)
-    loadMore()
-}
 </script>
 
 <template>
@@ -184,12 +241,9 @@ function onWindowScroll(): void {
       <h2 class="space-fav__aside-title">
         {{ t.favMineTitle }}
       </h2>
-      <div v-if="isLoadingFolders" class="space-fav__aside-loading">
+      <div v-if="isLoadingFolders && !foldersError && !folders.length" class="space-fav__aside-loading" aria-hidden="true">
         <SkeletonBlock v-for="i in 4" :key="i" height="32px" />
       </div>
-      <p v-else-if="foldersError" class="space-fav__aside-error">
-        {{ foldersError }}
-      </p>
       <ul v-else class="space-fav__folders" role="list">
         <li v-for="folder in folders" :key="folder.id">
           <button
@@ -201,15 +255,24 @@ function onWindowScroll(): void {
           >
             <span class="space-fav__folder-name">{{ folder.title }}</span>
             <span class="space-fav__folder-meta">
-              <span v-if="folder.isPrivate" class="space-fav__lock">私密</span>
+              <span v-if="folder.isPrivate" class="space-fav__lock">{{ t.favPrivate }}</span>
               {{ folder.count }}
             </span>
           </button>
         </li>
       </ul>
+      <ErrorState
+        v-if="foldersError"
+        compact
+        :title="t.favErrorTitle"
+        :message="foldersError"
+        :retry-label="t.favRetry"
+        :busy="isLoadingFolders"
+        @retry="loadFolders"
+      />
       <a
         class="space-fav__native"
-        :href="`https://space.bilibili.com/${props.mid}/favlist`"
+        :href="nativeUrl"
         target="_blank"
         rel="noopener noreferrer"
       >
@@ -219,21 +282,21 @@ function onWindowScroll(): void {
 
     <section class="space-fav__main">
       <header class="space-fav__head">
-        <div class="space-fav__cover">
-          <img v-if="favInfo?.cover" :src="favInfo.cover" alt="" referrerpolicy="no-referrer">
+        <div v-if="activeFid" class="space-fav__cover">
+          <img v-if="cover" :src="cover" alt="" referrerpolicy="no-referrer">
         </div>
         <div class="space-fav__head-text">
           <h1 class="space-fav__title">
-            {{ activeFolder?.title || favInfo?.title || t.favLoading }}
+            {{ activeFolder?.title || favInfo?.title || t.favMineTitle }}
           </h1>
-          <p class="space-fav__sub">
-            <span v-if="activeFolder?.isPrivate" class="space-fav__lock">私密</span>
+          <p v-if="activeFid" class="space-fav__sub">
+            <span v-if="activeFolder?.isPrivate" class="space-fav__lock">{{ t.favPrivate }}</span>
             <span>{{ totalText }}</span>
           </p>
         </div>
       </header>
 
-      <div class="space-fav__toolbar">
+      <div v-if="activeFid" class="space-fav__toolbar">
         <div class="space-fav__orders" role="tablist" :aria-label="t.favOrderAria">
           <button
             v-for="option in orderOptions"
@@ -257,35 +320,36 @@ function onWindowScroll(): void {
         >
       </div>
 
-      <div v-if="isLoading && !items.length" class="space-fav__grid">
+      <div v-if="(isLoading && !items.length && !failure) || (isLoadingFolders && !activeFid && !foldersError)" class="space-fav__grid" aria-hidden="true">
         <VideoCardSkeleton v-for="i in 12" :key="i" />
       </div>
 
-      <ErrorState
-        v-else-if="errorMessage && !items.length"
-        :title="t.favErrorTitle"
-        :message="errorMessage"
-        :retry-text="t.favRetry"
-        @retry="retry"
-      />
-
       <EmptyState
-        v-else-if="!visibleItems.length"
+        v-else-if="!visibleItems.length && !failure && (loaded || (!activeFid && !foldersError))"
         :title="keyword ? t.favNoMatch : t.favEmptyTitle"
         :description="keyword ? '' : t.favEmptyDescription"
       />
 
-      <template v-else>
-        <div class="space-fav__grid">
-          <VideoCard v-for="card in visibleItems" :key="card.bvid || card.id" :video="card" />
-        </div>
-        <div class="space-fav__more">
-          <button v-if="hasMore" type="button" class="space-fav__more-btn" :disabled="isLoading" @click="loadMore">
-            {{ isLoading ? t.favLoadingMore : t.favLoadMore }}
-          </button>
-          <span v-else class="space-fav__end">{{ t.favNoMore }}</span>
-        </div>
-      </template>
+      <div v-else-if="visibleItems.length" class="space-fav__grid">
+        <VideoCard v-for="card in visibleItems" :key="card.bvid || card.id" :video="card" />
+      </div>
+
+      <ErrorState
+        v-if="failure"
+        :compact="items.length > 0"
+        :title="t.favErrorTitle"
+        :message="failure.message"
+        :retry-label="t.favRetry"
+        :busy="isLoading"
+        @retry="retry"
+      />
+      <div v-else-if="loaded && (hasMore || visibleItems.length)" class="space-fav__more">
+        <button v-if="hasMore" type="button" class="space-fav__more-btn" :disabled="isLoading" @click="loadMore">
+          {{ isLoading ? t.favLoadingMore : t.favLoadMore }}
+        </button>
+        <span v-else class="space-fav__end">{{ t.favNoMore }}</span>
+      </div>
+      <div ref="sentinel" class="space-fav__sentinel" aria-hidden="true" />
     </section>
   </div>
 </template>
@@ -412,6 +476,7 @@ function onWindowScroll(): void {
   margin: 0;
   font-size: 20px;
   font-weight: 600;
+  overflow-wrap: anywhere;
 }
 
 .space-fav__sub {
@@ -425,6 +490,7 @@ function onWindowScroll(): void {
 
 .space-fav__toolbar {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
   justify-content: space-between;
@@ -432,6 +498,7 @@ function onWindowScroll(): void {
 
 .space-fav__orders {
   display: flex;
+  flex-wrap: wrap;
   gap: 4px;
   padding: 3px;
   background: var(--bew-fill-1);
@@ -456,6 +523,7 @@ function onWindowScroll(): void {
 
 .space-fav__search {
   width: 220px;
+  max-width: 100%;
   height: 32px;
   padding: 0 12px;
   font-size: 12.5px;
@@ -495,6 +563,18 @@ function onWindowScroll(): void {
 .space-fav__end {
   font-size: 12.5px;
   color: var(--bew-text-3);
+}
+
+.space-fav__sentinel {
+  height: 1px;
+}
+
+.space-fav__folder:focus-visible,
+.space-fav__order:focus-visible,
+.space-fav__native:focus-visible,
+.space-fav__more-btn:focus-visible {
+  outline: 2px solid var(--bew-theme-color);
+  outline-offset: 2px;
 }
 
 @media (max-width: 1100px) {

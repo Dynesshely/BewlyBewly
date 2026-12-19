@@ -22,7 +22,8 @@ import VideoCard from '~/components/VideoCard/VideoCard.vue'
 import VideoCardSkeleton from '~/components/VideoCard/VideoCardSkeleton.vue'
 import { useBewlyApp } from '~/composables/useAppProvider'
 import { useListPageActions } from '~/composables/useListPageActions'
-import { SPACE_PAGE_SIZE, SPACE_SKELETON_COUNT } from '../constants'
+import { buildNativePageUrl } from '~/utils/page'
+import { DEFAULT_SPACE_SORT, NATIVE_SPACE_BASE_URL, SPACE_PAGE_SIZE, SPACE_SKELETON_COUNT } from '../constants'
 import { fetchSpaceVideos } from '../fetcher'
 import { useSpaceI18n } from '../i18n'
 import { appendVideos, hasMorePages, toVideoCard } from '../utils'
@@ -47,8 +48,12 @@ const SENTINEL_MARGIN = '600px'
 /** 首屏自动补页的次数上限（安全阀，见 loadMore 尾部说明） */
 const AUTO_FILL_LIMIT = 5
 
-const videos = ref<ArcSearchItem[]>([...props.initial])
-const total = ref<number>(props.initialTotal)
+const videos = shallowRef(props.sort === DEFAULT_SPACE_SORT
+  ? props.initial
+  : [])
+const total = ref(props.sort === DEFAULT_SPACE_SORT
+  ? props.initialTotal
+  : 0)
 /** 已加载的页码（下一页 = page + 1） */
 const page = ref<number>(1)
 const isLoading = ref<boolean>(false)
@@ -59,119 +64,100 @@ const isLoading = ref<boolean>(false)
  * 「没有更多了」，而不是等用户滚到底再发一次必然为空的请求。
  */
 const noMore = ref<boolean>(
-  props.initial.length === 0
-  || !hasMorePages(1, SPACE_PAGE_SIZE, props.initialTotal, props.initial.length),
+  !hasMorePages(1, SPACE_PAGE_SIZE, total.value, videos.value.length),
 )
-const errorMessage = ref<string>('')
+const failure = ref<{ pageNumber: number, message: string }>()
+const canAppend = computed(() => !isLoading.value && !noMore.value && !failure.value)
 /** 首屏「自动补页」已尝试次数 */
-const autoFillAttempts = ref<number>(0)
+let autoFillAttempts = 0
 
 const sentinelRef = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
+let requestId = 0
 
 /** 原生页地址：错误态里的「在原版页面打开」用它 */
-const nativeUrl = computed(() => `https://space.bilibili.com/${props.mid}`)
+const nativeUrl = computed(() => buildNativePageUrl(`${NATIVE_SPACE_BASE_URL}/${props.mid}`))
 /** 卡片数据：接口条目 → VideoCard 结构（封面补全绝对地址） */
 const cards = computed(() => videos.value.map(item => toVideoCard(item, props.up)))
 
-async function loadMore() {
-  // errorMessage 非空时不自动重试：否则错误态下哨兵每次进入视口都会再打一次请求，
-  // 变成无限重试洪流。重试只走「加载更多 / 重试」按钮（它们会先清空 errorMessage）。
-  if (isLoading.value || noMore.value || errorMessage.value)
-    return
-
+async function loadPage(pageNumber: number) {
+  const request = ++requestId
   isLoading.value = true
   try {
-    const next = page.value + 1
-    const result = await fetchSpaceVideos(props.mid, props.sort, next)
-    videos.value = appendVideos(videos.value, result.items)
-    if (result.total > 0)
+    const result = await fetchSpaceVideos(props.mid, props.sort, pageNumber)
+    if (request !== requestId)
+      return
+
+    if (pageNumber === 1)
+      videos.value = appendVideos([], result.items)
+    else if (result.items.length)
+      videos.value = appendVideos(videos.value, result.items)
+
+    if (pageNumber === 1 || result.total > 0)
       total.value = result.total
-    page.value = next
-    errorMessage.value = ''
-    noMore.value = !hasMorePages(next, result.ps || SPACE_PAGE_SIZE, total.value, result.items.length)
+    page.value = pageNumber
+    noMore.value = !hasMorePages(pageNumber, result.ps || SPACE_PAGE_SIZE, total.value, result.items.length)
+    failure.value = undefined
   }
   catch (error) {
-    errorMessage.value = error instanceof Error
-      ? error.message
-      : String(error)
-  }
-  finally {
-    isLoading.value = false
-  }
-
-  // 首屏 / 补页没填满一屏时继续补，避免「到底了但没内容」。
-  // autoFillAttempts 是安全阀：接口一直返回满页、而容器高度又算不出来时，
-  // 无限自动补页会把请求打爆（人工滚动触发的那条路径不受它限制）。
-  if (!noMore.value && !errorMessage.value && !isLoading.value && autoFillAttempts.value < AUTO_FILL_LIMIT) {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      void loadMore()
+    if (request !== requestId)
+      return
+    failure.value = {
+      pageNumber,
+      message: error instanceof Error
+        ? error.message
+        : String(error),
     }
   }
+  finally {
+    if (request === requestId)
+      isLoading.value = false
+  }
+
+  void autoFill()
 }
 
-/** 追加失败的重试：保留已有列表，只重试下一页 */
-function retryNext() {
-  errorMessage.value = ''
+async function autoFill() {
+  const request = requestId
+  if (!canAppend.value || autoFillAttempts >= AUTO_FILL_LIMIT || await haveScrollbar())
+    return
+  if (request !== requestId || !canAppend.value)
+    return
+  autoFillAttempts += 1
   void loadMore()
 }
 
-/**
- * 整页重置并重拉第一页（排序切换 / 覆盖层刷新按钮都走它）。
- *
- * 第一页数据由 mount.ts 预取过，但排序切换后必须按新 order 重拉第 1 页；
- * 这里先清空列表让骨架出现，避免旧排序的内容闪在下面。
- *
- * `sortOverride`：父组件切排序时是「先改自己的状态、再调本方法」，此时本组件的
- * `props.sort` 还没更新（Vue 的 props 更新在下一拍），所以排序必须由调用方显式传进来，
- * 否则会拿着旧排序再拉一次第一页。不传则用当前 `props.sort`（覆盖层的刷新按钮走这条路）。
- */
-async function reload(sortOverride?: SpaceSortId) {
-  const sort = sortOverride ?? props.sort
-  videos.value = []
-  total.value = 0
-  page.value = 1
-  noMore.value = false
-  errorMessage.value = ''
-  autoFillAttempts.value = 0
-
-  isLoading.value = true
-  try {
-    const result = await fetchSpaceVideos(props.mid, sort, 1)
-    videos.value = result.items
-    total.value = result.total
-    noMore.value = !hasMorePages(1, result.ps || SPACE_PAGE_SIZE, result.total, result.items.length)
-  }
-  catch (error) {
-    errorMessage.value = error instanceof Error
-      ? error.message
-      : String(error)
-  }
-  finally {
-    isLoading.value = false
-  }
-
-  // 重置后首屏不足一屏同样补一页
-  if (!noMore.value && !errorMessage.value && !isLoading.value) {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      void loadMore()
-    }
-  }
+function loadMore() {
+  if (canAppend.value)
+    void loadPage(page.value + 1)
 }
 
+function retry() {
+  if (!isLoading.value && failure.value)
+    void loadPage(failure.value.pageNumber)
+}
+
+function reload() {
+  if (isLoading.value)
+    return
+  autoFillAttempts = 0
+  return loadPage(1)
+}
+
+watch(() => props.sort, () => {
+  videos.value = []
+  total.value = 0
+  failure.value = undefined
+  autoFillAttempts = 0
+  void loadPage(1)
+})
+
+// 从空间的其它主标签回到投稿时，只有默认排序能复用预取结果。
+if (props.sort !== DEFAULT_SPACE_SORT)
+  void loadPage(1)
+
 onMounted(() => {
-  // 首屏不足一屏时补页
-  void (async () => {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      void loadMore()
-    }
-  })()
+  void autoFill()
 
   if (typeof IntersectionObserver === 'undefined')
     return
@@ -187,6 +173,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  ++requestId
   observer?.disconnect()
   observer = null
 })
@@ -194,7 +181,6 @@ onBeforeUnmount(() => {
 useListPageActions({
   isLoading,
   noMoreContent: noMore,
-  // 触底加载：错误态下也不重试（重试只走按钮），由 loadMore 内部的 errorMessage 短路保证
   reachBottom: () => loadMore(),
   // 覆盖层的「刷新」动作：按当前排序整页重拉
   refresh: () => reload(),
@@ -215,22 +201,20 @@ defineExpose({ reload, loadMore })
     </div>
 
     <!-- 首屏骨架（mount.ts 已预取第一页，正常看不到；切排序 / 刷新后短暂出现） -->
-    <div v-else-if="isLoading" class="space-grid__cards" aria-hidden="true">
+    <div v-else-if="isLoading && !failure" class="space-grid__cards" aria-hidden="true">
       <VideoCardSkeleton v-for="index in SPACE_SKELETON_COUNT" :key="index" />
     </div>
 
     <ErrorState
-      v-else-if="errorMessage"
+      v-else-if="failure"
       :title="t.errorTitle"
-      :message="errorMessage"
+      :message="failure.message"
       :retry-label="t.retry"
       :fallback-hint="t.errorFallbackHint"
-      @retry="reload()"
-    >
-      <a class="space-grid__link" :href="nativeUrl">
-        {{ t.errorNative }}
-      </a>
-    </ErrorState>
+      :busy="isLoading"
+      :action-link="{ href: nativeUrl, label: t.errorNative }"
+      @retry="retry"
+    />
 
     <!-- 空态也给「下一步做什么」：原版页面 / 重新加载，而不是只留一行说明 -->
     <EmptyState v-else :title="t.emptyTitle" :description="t.emptyDescription">
@@ -242,25 +226,25 @@ defineExpose({ reload, loadMore })
       </button>
     </EmptyState>
 
-    <!-- 追加失败的提示 + 重试（保留已有列表） -->
-    <p v-if="cards.length && errorMessage" class="space-grid__error" role="alert">
-      {{ errorMessage }}
-      <button class="space-grid__retry" type="button" @click="retryNext">
-        {{ t.retry }}
-      </button>
-    </p>
+    <ErrorState
+      v-if="cards.length && failure"
+      compact
+      :title="t.errorTitle"
+      :message="failure.message"
+      :retry-label="t.retry"
+      :busy="isLoading"
+      @retry="retry"
+    />
 
     <!-- 哨兵：无限滚动的触发点 -->
     <div ref="sentinelRef" class="space-grid__sentinel" aria-hidden="true" />
 
-    <p v-if="isLoading && cards.length" class="space-grid__loading" role="status">
+    <p v-if="isLoading && cards.length && !failure" class="space-grid__loading" role="status">
       {{ t.loading }}
     </p>
 
-    <!-- 有追加错误时不显示「加载更多」：此时 loadMore 会被错误态短路，
-         点了没反应；重试入口是上面那条行内错误提示的按钮 -->
     <button
-      v-if="cards.length && !noMore && !isLoading && !errorMessage"
+      v-if="cards.length && canAppend"
       class="space-grid__more"
       type="button"
       @click="loadMore"
@@ -268,7 +252,7 @@ defineExpose({ reload, loadMore })
       {{ t.loadMore }}
     </button>
 
-    <p v-if="cards.length && noMore" class="space-grid__end" role="status">
+    <p v-if="cards.length && noMore && !failure" class="space-grid__end" role="status">
       {{ t.end }}
     </p>
   </section>

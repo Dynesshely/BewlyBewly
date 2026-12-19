@@ -64,6 +64,8 @@ common:
   performance_impact_warn: This feature may cause performance *DECREASE*!
   no_more_content: No more content now, owari da
   request_failed: Request failed, please check your network
+  request_timeout: The request timed out
+  retry: Retry
 
   operation:
     add: Add

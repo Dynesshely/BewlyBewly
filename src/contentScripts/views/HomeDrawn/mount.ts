@@ -56,7 +56,7 @@
  *     （实测放行后命令面板正常打开）。
  */
 import type { App } from 'vue'
-import type { HomeFeedItem } from './types'
+import type { HomeVisit } from './scrollMemory'
 import type { BewlyAppProvider } from '~/composables/useAppProvider'
 import { createApp, nextTick, ref } from 'vue'
 import { AppPage } from '~/enums/appEnums'
@@ -72,8 +72,9 @@ import {
 } from './constants'
 import { fetchHomeFeed } from './fetcher'
 import HomePage from './HomePage.vue'
+import { getHomeVisitKey, readHomeVisit } from './scrollMemory'
 import homeCss from './styles/home-drawn.scss?inline'
-import { isHomeDrawnPath } from './utils'
+import { hasMorePages, isHomeDrawnPath, toHomeCard } from './utils'
 
 interface HomeDrawnMount {
   app: App
@@ -382,14 +383,18 @@ function installInterceptors(host: HTMLElement): () => void {
 }
 
 /** 预取结果：拿不到可展示条目就返回 null（= 不接管） */
-async function prefetch(): Promise<{ items: HomeFeedItem[], freshIdx: number } | null> {
+async function prefetch(): Promise<HomeVisit | null> {
   try {
     const page = await fetchHomeFeed(1)
     if (page.items.length === 0) {
       console.warn('[bewly] home drawn: feed returned no renderable item, fallback to native')
       return null
     }
-    return { items: page.items, freshIdx: page.freshIdx }
+    return {
+      cards: page.items.map(toHomeCard),
+      freshIdx: page.freshIdx,
+      noMore: !hasMorePages(page.freshIdx, page.items.length),
+    }
   }
   catch (error) {
     console.warn('[bewly] home drawn: feed failed, fallback to native', error)
@@ -441,7 +446,8 @@ async function doSetup(): Promise<boolean> {
     return true
 
   // 闸门 3：未登录不接管（结论见文件头第 3 条）
-  if (!getUserID()) {
+  const userId = getUserID()
+  if (!userId) {
     console.warn('[bewly] home drawn: not signed in, fallback to native')
     return false
   }
@@ -464,9 +470,10 @@ async function doSetup(): Promise<boolean> {
   // 「已经在渲染但马上会被整块隐藏」，useFocusBrowse 的自动进入会据此先等一等，
   // 避免把 3D Flip 的舞台锚在随后被隐藏的旧网格上。
   document.documentElement.setAttribute(HOME_DRAWN_PENDING_ATTR, '')
-  let data: Awaited<ReturnType<typeof prefetch>> = null
+  const visitKey = getHomeVisitKey(userId)
+  let data: HomeVisit | null
   try {
-    data = await prefetch()
+    data = readHomeVisit(visitKey) ?? await prefetch()
   }
   finally {
     document.documentElement.removeAttribute(HOME_DRAWN_PENDING_ATTR)
@@ -516,8 +523,8 @@ async function doSetup(): Promise<boolean> {
   document.documentElement.classList.add(HOME_DRAWN_ACTIVE_CLASS)
 
   const app = createApp(HomePage, {
-    initialItems: data.items,
-    initialFreshIdx: data.freshIdx,
+    initial: data,
+    visitKey,
   })
   // 与主 App 共用同一套插件（pinia / i18n / toast / 全局组件），pinia 是 common-setup 里的单例
   void setupApp(app)

@@ -1,11 +1,15 @@
+import type { ApiTransportFailure } from './apiTransport'
 import type { API_COLLECTION } from '~/background/messageListeners/api'
+import browser from 'webextension-polyfill'
 import emitter from '~/utils/mitt'
+import { apiTransportFailure, isApiTransportFailure } from './apiTransport'
 
 /** B 站接口通用响应结构；具体 data 类型由各调用处按接口断言 */
 export interface APIResult<T = any> {
   code: number
   message: string
   data?: T
+  transportError?: ApiTransportFailure['transportError']
   [key: string]: any
 }
 
@@ -17,6 +21,25 @@ type APIFunction<T = typeof API_COLLECTION> = {
   [K in keyof T as CamelCase<string & K>]: {
     // @ts-expect-error allow params
     [P in keyof T[K]]: T[K][P] extends (...args: any[]) => any ? T[K][P] : Lowercase<T[K][P]['_fetch']['method']> extends 'get' ? (options?: Partial<T[K][P]['params']>) => Promise<any> : (options?: Partial<T[K][P]['params'] & T[K][P]['_fetch']['body']>) => Promise<any>
+  }
+}
+
+async function sendRequest(query: string, options?: object): Promise<unknown> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    const result = await Promise.race([
+      browser.runtime.sendMessage({ ...options, contentScriptQuery: query }),
+      new Promise<ApiTransportFailure>((resolve) => {
+        timer = setTimeout(() => resolve(apiTransportFailure('timeout')), 3000)
+      }),
+    ])
+    return result ?? apiTransportFailure('no-response')
+  }
+  catch {
+    return apiTransportFailure('channel')
+  }
+  finally {
+    clearTimeout(timer)
   }
 }
 
@@ -40,26 +63,16 @@ export class APIClient {
           const api = new Proxy({}, {
             get(_, p) {
               return async (options?: object) => {
-                const message = { contentScriptQuery: p, ...options }
-                const request = () => browser.runtime.sendMessage(message)
-                try {
-                  const result = await Promise.race([
-                    request(),
-                    new Promise((resolve, reject) => {
-                      setTimeout(() => reject(new Error(`API request timeout: ${String(p)}`)), 3000)
-                    }),
-                  ])
-                  if (result === undefined)
-                    return await request()
-                  return result
-                }
-                catch (e) {
-                  console.warn(`[BewlyBewly] API request failed: ${String(p)}`, e)
+                const query = String(p)
+                const result = await sendRequest(query, options)
+                if (isApiTransportFailure(result)) {
+                  console.warn(`[BewlyBewly] API request failed: ${query}`, result.transportError)
                   emitter.emit('api-error', {
-                    query: String(p),
+                    query,
+                    ...result.transportError,
                   })
-                  return undefined
                 }
+                return result
               }
             },
           })

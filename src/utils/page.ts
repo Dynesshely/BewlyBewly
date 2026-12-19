@@ -1,3 +1,15 @@
+const NATIVE_PAGE_PARAM = 'bewly_native'
+
+export function isNativePageRequested(search = location.search): boolean {
+  return new URLSearchParams(search).get(NATIVE_PAGE_PARAM) === '1'
+}
+
+export function buildNativePageUrl(url: string | URL = location.href): string {
+  const nativeUrl = new URL(url)
+  nativeUrl.searchParams.set(NATIVE_PAGE_PARAM, '1')
+  return nativeUrl.href
+}
+
 /**
  * Check if the url is the home page
  * @param url the url to check

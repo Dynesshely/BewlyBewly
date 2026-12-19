@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useToast } from 'vue-toastification'
 import { comboMatches, resolveShortcut, SHORTCUT_ACTIONS } from '~/constants/shortcuts'
+import { HOME_DRAWN_ACTIVE_CLASS, HOME_DRAWN_PENDING_ATTR } from '~/contentScripts/views/HomeDrawn/constants'
 import { settings } from '~/logic'
 import { isAiFilterReady, recordAiHistory, scoreCards } from '~/utils/ai'
 import api from '~/utils/api'
@@ -249,7 +250,9 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
 
   /** 焦点在按钮/链接等可交互元素上时，Enter / Space 交给原生行为 */
   function isFocusOnInteractiveElement(): boolean {
-    const active = document.activeElement
+    let active = document.activeElement
+    while (active?.shadowRoot?.activeElement)
+      active = active.shadowRoot.activeElement
     if (!active || active === document.body || active === document.documentElement)
       return false
     const tag = active.tagName
@@ -466,6 +469,8 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
     activeIndex = next
     applyActive(cards, next)
     scrollCardIntoView(cards[next])
+    if (document.activeElement?.matches(HOME_DRAWN_CARD_SELECTOR))
+      cards[next].focus({ preventScroll: true })
     emitter.emit('keyboard-active-card', extractCardInfo(cards[next]))
   }
 
@@ -523,13 +528,18 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
    * - preview：页面内预览抽屉（iframe）
    */
   function openActive(mode: 'newTab' | 'currentTab' | 'preview') {
-    const url = getCardUrl(getCurrentCard())
+    const card = getCurrentCard()
+    const url = getCardUrl(card)
     if (!url)
       return
     if (mode === 'preview') {
       emitter.emit('open-video-preview', url)
     }
     else {
+      if (mode === 'currentTab' && card?.matches(HOME_DRAWN_CARD_SELECTOR)) {
+        card.focus({ preventScroll: true })
+        emitter.emit('save-home-visit')
+      }
       window.open(url, mode === 'newTab'
         ? '_blank'
         : '_self')
@@ -833,6 +843,8 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
   }
 
   function saveNavigationState() {
+    if (document.documentElement.classList.contains(HOME_DRAWN_ACTIVE_CLASS))
+      return
     try {
       const cards = getCards()
       const instance = getInstance()
@@ -851,6 +863,9 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
   }
 
   function restoreNavigationState() {
+    const html = document.documentElement
+    if (html.classList.contains(HOME_DRAWN_ACTIVE_CLASS) || html.hasAttribute(HOME_DRAWN_PENDING_ATTR))
+      return
     try {
       const raw = sessionStorage.getItem(NAV_STATE_KEY)
       if (!raw)
@@ -913,12 +928,24 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
   emitter.on('command-run-ai-filter', () => {
     void runAiFilter()
   })
+  function restoreHomeHighlight(card: HTMLElement) {
+    if (!settings.value.keyboardNavEnabled)
+      return
+    const cards = getVisibleCards()
+    const index = cards.indexOf(card)
+    if (index < 0)
+      return
+    activeIndex = index
+    applyActive(cards, index)
+    emitter.emit('keyboard-active-card', extractCardInfo(card))
+  }
 
   onMounted(() => {
     syncKeyboardModeFlag()
     shadowRootEl = document.querySelector('#bewly')?.shadowRoot ?? null
     window.addEventListener('keydown', handleKeydown)
     window.addEventListener('pagehide', saveNavigationState)
+    emitter.on('restore-home-card-highlight', restoreHomeHighlight)
     // capture 阶段接管，先于 OverlayScrollbars 内部的 wheel 处理
     document.addEventListener('wheel', handleWheel, { capture: true, passive: false })
     // 从播放页返回后恢复滚动位置与高亮卡片
@@ -937,6 +964,7 @@ export function useKeyboardCardNavigation(getOsInstance?: () => ScrollInstance |
     emitter.off('command-focus-search')
     emitter.off('command-toggle-keyboard-mode')
     emitter.off('command-run-ai-filter')
+    emitter.off('restore-home-card-highlight', restoreHomeHighlight)
     window.removeEventListener('keydown', handleKeydown)
     window.removeEventListener('pagehide', saveNavigationState)
     document.removeEventListener('wheel', handleWheel, { capture: true })

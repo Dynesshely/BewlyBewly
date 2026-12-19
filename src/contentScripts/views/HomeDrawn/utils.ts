@@ -3,7 +3,7 @@
  *
  * 全部是无副作用的纯函数，方便真机断言与以后的单测。
  */
-import type { HomeFeedItem } from './types'
+import type { HomeCard, HomeFeedItem } from './types'
 import type { Author, Video } from '~/components/VideoCard/types'
 import {
   HOME_GOTO_AD,
@@ -195,4 +195,11 @@ export function toVideoCard(item: HomeFeedItem): Video {
 /** 一页原始条目 → 可展示且键唯一的卡片数据 */
 export function normalizePageItems(items: HomeFeedItem[]): HomeFeedItem[] {
   return appendItems([], items.filter(isRenderableItem))
+}
+
+export function toHomeCard(item: HomeFeedItem): HomeCard {
+  return {
+    key: videoKey(item),
+    video: toVideoCard(item),
+  }
 }

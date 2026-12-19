@@ -46,10 +46,17 @@ jobs:
         # 运行 Chromium headless 所需的库，退回路径可以正常跑通。
         run: pnpm exec playwright install --with-deps chromium || pnpm exec playwright install chromium
 
-      # 扩展类 e2e 依赖真实浏览器扩展加载环境，CI 上易受无头/沙箱差异影响，
-      # 这里只跑不依赖扩展的离线快照探针；扩展 e2e 在本地或发行前手动执行。
-      - name: E2E tests (offline snapshot probe)
-        run: pnpm exec playwright test tests/e2e/dom-probe.spec.ts
+      # 用本地页面和接口桩覆盖按需加载、刷新与后退。其余扩展用例仍在本地或发行前执行。
+      - name: E2E tests (offline DOM probe and browsing navigation)
+        run: >-
+          pnpm exec playwright test
+          tests/e2e/dom-probe.spec.ts
+          tests/e2e/home-drawn.spec.ts
+          tests/e2e/search-drawn.spec.ts
+          tests/e2e/page-modules.spec.ts
+          tests/e2e/background.spec.ts
+          tests/e2e/feedback-states.spec.ts
+          tests/e2e/favorites-category-manage.spec.ts
 
       - name: Package extension zip
         run: pnpm run pack:zip

@@ -156,31 +156,11 @@ html.bewly-dynamic-drawn body {
 }
 
 .dynamic-feed__loading,
-.dynamic-feed__end,
-.dynamic-feed__error {
+.dynamic-feed__end {
   margin: 0;
   font-size: var(--bew-fs-secondary);
   color: var(--bew-text-3);
   text-align: center;
-}
-
-.dynamic-feed__error {
-  color: var(--bew-error-color);
-}
-
-.dynamic-feed__retry {
-  margin-left: 8px;
-  padding: 2px 10px;
-  font-size: var(--bew-fs-secondary);
-  color: var(--bew-text-1);
-  cursor: pointer;
-  background: var(--bew-fill-2);
-  border: 0;
-  border-radius: var(--bew-radius-sm);
-}
-
-.dynamic-feed__retry:hover {
-  background: var(--bew-fill-3);
 }
 
 .dynamic-feed__more {
@@ -202,20 +182,11 @@ html.bewly-dynamic-drawn body {
   background: var(--bew-fill-2);
 }
 
-.dynamic-feed__more:focus-visible,
-.dynamic-feed__retry:focus-visible {
+.dynamic-feed__more:focus-visible {
   outline: 2px solid var(--bew-theme-color);
   outline-offset: 2px;
 }
 
-.dynamic-feed__link {
-  color: var(--bew-theme-color);
-  text-decoration: none;
-}
-
-.dynamic-feed__link:hover {
-  text-decoration: underline;
-}
 /* #endregion */
 
 /* #region 动态卡片 */

@@ -4,6 +4,7 @@ import { AHS } from '../../utils'
 const API_VIDEO = {
   getRecommendVideos: {
     url: 'https://api.bilibili.com/x/web-interface/index/top/feed/rcmd',
+    retryOnNetworkError: true,
     _fetch: {
       method: 'get',
     },

@@ -12,6 +12,8 @@ withDefaults(defineProps<{
   title: string
   message?: string
   retryLabel?: string
+  compact?: boolean
+  busy?: boolean
   /** 原生页面地址（点击在新标签打开） */
   nativeUrl?: string
   /** 兜底链接文案 */
@@ -19,6 +21,8 @@ withDefaults(defineProps<{
 }>(), {
   message: '',
   retryLabel: '',
+  compact: false,
+  busy: false,
   nativeUrl: '',
   nativeLabel: '',
 })
@@ -27,20 +31,13 @@ defineEmits<{ (e: 'retry'): void }>()
 </script>
 
 <template>
-  <div class="lists-drawn-error">
-    <ErrorState
-      :title="title"
-      :message="message"
-      :retry-label="retryLabel"
-      @retry="$emit('retry')"
-    >
-      <a
-        v-if="nativeUrl"
-        class="lists-drawn-error__native"
-        :href="nativeUrl"
-        target="_blank"
-        rel="noreferrer noopener"
-      >{{ nativeLabel }}</a>
-    </ErrorState>
-  </div>
+  <ErrorState
+    :title="title"
+    :message="message"
+    :retry-label="retryLabel"
+    :compact="compact"
+    :busy="busy"
+    :action-link="nativeUrl ? { href: nativeUrl, label: nativeLabel, newTab: true } : undefined"
+    @retry="$emit('retry')"
+  />
 </template>

@@ -83,6 +83,8 @@ export interface DrawnPageKeyboardNavHandle {
   move: (delta: number) => void
   /** 跳到指定下标（越界自动收敛） */
   moveTo: (index: number) => void
+  /** 恢复指定卡片的高亮，由调用方负责滚动与焦点 */
+  restore: (card: HTMLElement) => void
   /** 清除高亮 */
   clear: () => void
   /** 当前高亮卡片 */
@@ -169,7 +171,7 @@ export function useDrawnPageKeyboardNav(options: DrawnPageKeyboardNavOptions = {
     }
   }
 
-  function moveTo(index: number): void {
+  function moveTo(index: number, shouldReveal = true): void {
     const cards = list()
     if (!cards.length) {
       activeIndex.value = -1
@@ -178,7 +180,12 @@ export function useDrawnPageKeyboardNav(options: DrawnPageKeyboardNavOptions = {
     const next = Math.min(cards.length - 1, Math.max(0, index))
     activeIndex.value = next
     paint(cards, next)
-    reveal(cards[next])
+    if (shouldReveal) {
+      reveal(cards[next])
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && cards.includes(focused))
+        cards[next].focus({ preventScroll: true })
+    }
     options.onActiveChange?.(cards[next], next)
   }
 
@@ -194,11 +201,19 @@ export function useDrawnPageKeyboardNav(options: DrawnPageKeyboardNavOptions = {
     moveTo(base + delta)
   }
 
+  function restore(card: HTMLElement): void {
+    const index = list().indexOf(card)
+    if (index >= 0)
+      moveTo(index, false)
+  }
+
   function clear(): void {
     activeIndex.value = -1
-    document.querySelectorAll<HTMLElement>(`[${ACTIVE_ATTR}]`).forEach((card) => {
-      card.removeAttribute(ACTIVE_ATTR)
-      card.removeAttribute('aria-current')
+    document.querySelectorAll<HTMLElement>(cardSelector).forEach((card) => {
+      if (card.hasAttribute(ACTIVE_ATTR)) {
+        card.removeAttribute(ACTIVE_ATTR)
+        card.removeAttribute('aria-current')
+      }
     })
     options.onActiveChange?.(null, -1)
   }
@@ -309,6 +324,7 @@ export function useDrawnPageKeyboardNav(options: DrawnPageKeyboardNavOptions = {
     activeIndex,
     move,
     moveTo,
+    restore,
     clear,
     current,
     reconcile,

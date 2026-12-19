@@ -224,33 +224,6 @@
 }
 /* #endregion */
 
-/* #region 错误态 */
-.lists-drawn-error__native {
-  display: inline-flex;
-  align-items: center;
-  padding: 6px 14px;
-  font-size: 12px;
-  color: var(--bew-text-2);
-  text-decoration: none;
-  background: transparent;
-  border: 1px solid var(--bew-border-color);
-  border-radius: 999px;
-  transition:
-    color var(--bew-motion-fast, 140ms) var(--bew-ease-out, ease),
-    border-color var(--bew-motion-fast, 140ms) var(--bew-ease-out, ease);
-}
-
-.lists-drawn-error__native:hover {
-  color: var(--bew-theme-color);
-  border-color: var(--bew-theme-color-40);
-}
-
-.lists-drawn-error__native:focus-visible {
-  outline: 2px solid var(--bew-theme-color);
-  outline-offset: 2px;
-}
-/* #endregion */
-
 /* #region 收藏页两栏布局 */
 .lists-fav-layout {
   display: grid;
@@ -302,13 +275,15 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 0;
+  max-block-size: min(52dvh, 29rem);
+  padding: 3px;
   margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
   list-style: none;
 }
 
 .lists-fav-side__item {
-  position: relative;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -322,6 +297,7 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  min-height: 36px;
   padding: 7px 8px;
   font-size: 13px;
   color: var(--bew-text-1);
@@ -375,26 +351,19 @@
 .lists-fav-side__more {
   flex: none;
   display: grid;
-  width: 22px;
-  height: 22px;
-  font-size: 14px;
+  width: 34px;
+  height: 34px;
+  font-size: 16px;
   color: var(--bew-text-3);
   cursor: pointer;
   background: transparent;
   border: 0;
   border-radius: 6px;
-  opacity: 0;
-  transition: opacity var(--bew-motion-fast, 140ms) var(--bew-ease-out, ease);
   place-items: center;
 }
 
-.lists-fav-side__item:hover .lists-fav-side__more,
-.lists-fav-side__more:focus-visible,
+.lists-fav-side__more:hover:not(:disabled),
 .lists-fav-side__more[aria-expanded="true"] {
-  opacity: 1;
-}
-
-.lists-fav-side__more:hover {
   color: var(--bew-theme-color);
   background: var(--bew-fill-2);
 }
@@ -404,94 +373,49 @@
   outline-offset: 2px;
 }
 
-.lists-fav-side__menu {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 4px;
-  z-index: 40;
-  display: flex;
-  flex-direction: column;
-  min-width: 120px;
-  padding: 4px;
-  background: var(--bew-elevated-solid);
-  border: 1px solid var(--bew-border-color);
-  border-radius: 10px;
-  box-shadow: var(--bew-shadow-2);
-}
-
-.lists-fav-side__menu button {
-  padding: 6px 10px;
-  font-size: 12px;
-  color: var(--bew-text-1);
-  text-align: left;
-  cursor: pointer;
-  background: transparent;
-  border: 0;
-  border-radius: 6px;
-}
-
-.lists-fav-side__menu button:hover:not(:disabled) {
-  background: var(--bew-fill-1);
-}
-
-.lists-fav-side__menu button.is-danger {
-  color: var(--bew-error-color);
-}
-
-.lists-fav-side__menu button:focus-visible {
-  outline: 2px solid var(--bew-theme-color);
-  outline-offset: -2px;
-}
-
-.lists-fav-side__confirm {
-  position: absolute;
-  top: calc(100% + 4px);
-  right: 4px;
-  z-index: 40;
-  width: min(260px, 80vw);
+.lists-fav-side__panel {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
   padding: 10px;
-  background: var(--bew-elevated-solid);
+  background: var(--bew-fill-1);
   border: 1px solid var(--bew-border-color);
   border-radius: 10px;
-  box-shadow: var(--bew-shadow-2);
 }
 
-.lists-fav-side__confirm-title {
-  margin: 0 0 4px;
-  font-size: 12px;
+.lists-fav-side__panel-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 13px;
   font-weight: 600;
   line-height: 1.5;
   color: var(--bew-text-1);
 }
 
-.lists-fav-side__confirm-desc {
-  margin: 0 0 8px;
-  font-size: 11px;
+.lists-fav-side__panel-desc {
+  margin: 0;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--bew-text-3);
 }
 
-.lists-fav-side__confirm-actions {
+.lists-fav-side__buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
-  justify-content: flex-end;
 }
 
-.lists-fav-side__rename,
-.lists-fav-side__create {
-  display: flex;
-  gap: 4px;
-  align-items: center;
-  width: 100%;
-  padding: 2px 0;
-}
-
-.lists-fav-side__rename input,
-.lists-fav-side__create input {
-  flex: 1;
+.lists-fav-side__form {
+  display: grid;
+  gap: 8px;
   min-width: 0;
-  padding: 5px 8px;
-  font-size: 12px;
+}
+
+.lists-fav-side__form input {
+  min-width: 0;
+  min-height: 36px;
+  padding: 6px 8px;
+  font-size: 13px;
   color: var(--bew-text-1);
   background: var(--bew-fill-1);
   border: 1px solid var(--bew-border-color);
@@ -499,35 +423,35 @@
   outline: none;
 }
 
-.lists-fav-side__rename input:focus,
-.lists-fav-side__create input:focus {
+.lists-fav-side__form input:focus {
   border-color: var(--bew-theme-color);
 }
 
-.lists-fav-side__mini {
-  display: grid;
-  flex: none;
-  width: 24px;
-  height: 24px;
+.lists-fav-side__buttons button {
+  min-height: 34px;
+  padding: 5px 9px;
   font-size: 12px;
   color: var(--bew-text-2);
   cursor: pointer;
   background: var(--bew-fill-1);
   border: 1px solid var(--bew-border-color);
   border-radius: 6px;
-  place-items: center;
 }
 
-.lists-fav-side__mini.is-primary {
+.lists-fav-side__buttons button.is-primary {
   color: var(--bew-theme-color);
   border-color: var(--bew-theme-color-40);
 }
 
-.lists-fav-side__mini.is-danger {
+.lists-fav-side__buttons button.is-danger {
   color: var(--bew-error-color);
 }
 
-.lists-fav-side__mini:disabled {
+.lists-fav-side__buttons button:hover:not(:disabled) {
+  background: var(--bew-fill-2);
+}
+
+.lists-fav-side__buttons button:disabled {
   cursor: not-allowed;
   opacity: 0.5;
 }
@@ -550,12 +474,13 @@
   background: var(--bew-fill-1);
 }
 
-.lists-fav-side__add:focus-visible {
+.lists-fav-side__add:focus-visible,
+.lists-fav-side__buttons button:focus-visible {
   outline: 2px solid var(--bew-theme-color);
   outline-offset: 2px;
 }
 
-/* 窄屏：侧栏横过来，菜单/确认框改为向下撑开 */
+/* 窄屏：只横向滚动收藏夹行，操作面板留在滚动区域之外。 */
 @media (max-width: 900px) {
   .lists-fav-side {
     position: static;
@@ -564,8 +489,7 @@
   .lists-fav-side__list {
     flex-direction: row;
     gap: 6px;
-    overflow-x: auto;
-    padding-bottom: 2px;
+    max-block-size: none;
   }
 
   .lists-fav-side__item {
@@ -575,6 +499,22 @@
 
   .lists-fav-side__link {
     gap: 6px;
+  }
+}
+
+@media (pointer: coarse) {
+  .lists-fav-side__link,
+  .lists-fav-side__buttons button {
+    min-height: 44px;
+  }
+
+  .lists-fav-side__more {
+    width: 44px;
+    height: 44px;
+  }
+
+  .lists-fav-side__form input {
+    font-size: 16px;
   }
 }
 /* #endregion */

@@ -31,6 +31,7 @@ import { useDrawnPageKeyboardNav } from '~/composables/useDrawnPageKeyboardNav'
 import { useListPageActions } from '~/composables/useListPageActions'
 import { settings } from '~/logic'
 import { resolveModuleLocale } from '~/utils/moduleI18n'
+import { buildNativePageUrl } from '~/utils/page'
 import DynamicCard from './components/DynamicCard.vue'
 import DynamicSkeleton from './components/DynamicSkeleton.vue'
 import { DYNAMIC_PAGE_BRIDGE_KEY, DYNAMIC_SKELETON_COUNT } from './constants'
@@ -67,6 +68,9 @@ const isLoading = ref<boolean>(false)
 /** 是否已经到底（初始值取预取时接口给的 has_more） */
 const noMore = ref<boolean>(!props.initialHasMore || props.initialItems.length === 0)
 const errorMessage = ref<string>('')
+type LoadMode = 'first' | 'more'
+let failedMode: LoadMode | undefined
+let requestId = 0
 /** 当前 tab 是「该频道本来就没有内容」（番剧频道真机恒定 4101132） */
 const isEmptyChannel = ref<boolean>(false)
 const autoFillAttempts = ref<number>(0)
@@ -81,7 +85,10 @@ const tabOptions = computed(() => [
   { id: 'article' as DynamicTabId, label: t.value.tabArticle },
 ])
 
-const nativeUrl = computed(() => buildDynamicTabUrl(tab.value))
+const nativeLink = computed(() => ({
+  href: buildNativePageUrl(new URL(buildDynamicTabUrl(tab.value), location.origin)),
+  label: t.value.errorNative,
+}))
 
 /**
  * 当前界面语言（归一化函数需要它来格式化计数单位）。
@@ -99,111 +106,90 @@ function resetState(next: DynamicTabId): void {
   page.value = 1
   noMore.value = false
   errorMessage.value = ''
+  failedMode = undefined
   isEmptyChannel.value = false
-  autoFillAttempts.value = 0
 }
 
-/** 拉第 `next` 页并追加 */
-async function loadMore(): Promise<void> {
-  // errorMessage 非空时不自动重试：否则错误态下哨兵每次进入视口都会再打一次请求，
-  // 变成无限重试洪流。重试只走按钮（它会先清空 errorMessage）。
-  if (isLoading.value || noMore.value || errorMessage.value || isEmptyChannel.value)
-    return
-
+async function load(mode: LoadMode): Promise<void> {
+  const request = ++requestId
   isLoading.value = true
-  const currentTab = tab.value
+  const first = mode === 'first'
+  const next = first
+    ? 1
+    : page.value + 1
   try {
-    const next = page.value + 1
-    const result = await fetchDynamicFeed(currentTab, next, offset.value)
-    // 请求期间用户可能切了 tab：这批数据属于旧 tab，直接丢弃
-    if (tab.value !== currentTab)
+    const result = await fetchDynamicFeed(tab.value, next, first ? undefined : offset.value)
+    if (request !== requestId)
       return
-    const existingIds = new Set(items.value.map(item => item.id))
-    const appended = toDynamicItems(result.items, resolveLocale(), existingIds)
-    items.value = [
-      ...items.value,
-      ...appended,
-    ]
+    const previous = first
+      ? []
+      : items.value
+    const received = toDynamicItems(result.items, resolveLocale(), new Set(previous.map(item => item.id)))
+    if (first || received.length) {
+      items.value = [
+        ...previous,
+        ...received,
+      ]
+    }
+
     offset.value = result.offset
     page.value = next
     noMore.value = !hasMorePages(result.hasMore, result.items.length)
+    isEmptyChannel.value = false
+    errorMessage.value = ''
+    failedMode = undefined
   }
   catch (error) {
-    if (tab.value !== currentTab)
+    if (request !== requestId)
       return
     if (error instanceof DynamicEmptyChannelError) {
+      if (first)
+        items.value = []
+      noMore.value = true
       isEmptyChannel.value = true
+      errorMessage.value = ''
+      failedMode = undefined
     }
     else {
+      failedMode = mode
       errorMessage.value = error instanceof Error
         ? error.message
         : String(error)
     }
   }
   finally {
-    isLoading.value = false
+    if (request === requestId)
+      isLoading.value = false
   }
 
   // 首屏 / 补页没填满一屏时继续补，避免「到底了但页面是空的」
-  if (!noMore.value && !errorMessage.value && !isEmptyChannel.value && autoFillAttempts.value < AUTO_FILL_LIMIT) {
+  if (!noMore.value && !errorMessage.value && autoFillAttempts.value < AUTO_FILL_LIMIT) {
     const scrollable = await haveScrollbar()
-    if (!scrollable) {
+    if (request === requestId && !scrollable) {
       autoFillAttempts.value += 1
       void loadMore()
     }
   }
 }
 
-/** 追加失败的重试：保留已有列表，只重试下一页 */
-function retryNext(): void {
-  errorMessage.value = ''
-  void loadMore()
+async function loadMore(): Promise<void> {
+  if (!isLoading.value && !noMore.value && !failedMode)
+    await load('more')
 }
 
-/** 整表重置并重拉第 1 页（tab 切换 / 覆盖层刷新按钮都走它） */
-async function reload(nextTab?: DynamicTabId): Promise<void> {
-  const target = nextTab ?? tab.value
-  // 切 tab 时先把 UI 状态切过去，骨架立刻出现（不等请求回来）
-  if (nextTab && nextTab !== tab.value)
+function retry(): void {
+  if (!isLoading.value && failedMode)
+    void load(failedMode)
+}
+
+/** 同一频道刷新时保留旧内容，切换频道时立即清空。 */
+async function reload(nextTab = tab.value): Promise<void> {
+  if (nextTab !== tab.value)
     resetState(nextTab)
-  else
-    items.value = []
-
-  isLoading.value = true
-  try {
-    const result = await fetchDynamicFeed(target, 1)
-    if (tab.value !== target)
-      return
-    items.value = toDynamicItems(result.items, resolveLocale())
-    offset.value = result.offset
-    page.value = 1
-    noMore.value = !hasMorePages(result.hasMore, result.items.length)
-    errorMessage.value = ''
-    isEmptyChannel.value = false
-  }
-  catch (error) {
-    if (tab.value !== target)
-      return
-    if (error instanceof DynamicEmptyChannelError) {
-      isEmptyChannel.value = true
-    }
-    else {
-      errorMessage.value = error instanceof Error
-        ? error.message
-        : String(error)
-    }
-  }
-  finally {
-    isLoading.value = false
-  }
-
-  if (!noMore.value && !errorMessage.value && !isEmptyChannel.value && autoFillAttempts.value < AUTO_FILL_LIMIT) {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      void loadMore()
-    }
-  }
+  else if (isLoading.value)
+    return
+  autoFillAttempts.value = 0
+  await load('first')
 }
 
 /** 切 tab：改地址栏（刷新 / 前进后退能还原），再重拉第 1 页 */
@@ -220,7 +206,10 @@ function selectTab(next: DynamicTabId): void {
 // app.mount() 的返回值（那是公共实例代理，读 defineExpose 属于 Vue 内部实现细节）
 const bridge = inject<DynamicPageBridge | null>(DYNAMIC_PAGE_BRIDGE_KEY, null)
 if (bridge) {
-  bridge.selectTab = (next: DynamicTabId) => selectTab(next)
+  bridge.selectTab = (next) => {
+    if (next !== tab.value)
+      void reload(next)
+  }
   bridge.reload = () => void reload()
 }
 
@@ -239,6 +228,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  ++requestId
   observer?.disconnect()
   observer = null
 })
@@ -301,11 +291,11 @@ defineExpose({ reload, loadMore, selectTab, bridge })
       </div>
 
       <!-- 首屏骨架（mount.ts 已预取第一页，正常看不到；切 tab / 刷新后短暂出现） -->
-      <DynamicSkeleton v-else-if="isLoading" :count="DYNAMIC_SKELETON_COUNT" />
+      <DynamicSkeleton v-else-if="isLoading && !errorMessage" :count="DYNAMIC_SKELETON_COUNT" />
 
       <!-- 番剧频道：接口恒 4101132（原生页面也是 0 条）→ 空态，不是错误态 -->
       <EmptyState
-        v-else-if="isEmptyChannel"
+        v-else-if="isEmptyChannel && !errorMessage"
         :title="t.emptyTitle"
         :description="t.emptyDescription"
         icon="i-mingcute:tv-line"
@@ -316,29 +306,30 @@ defineExpose({ reload, loadMore, selectTab, bridge })
         :title="t.errorTitle"
         :message="errorMessage"
         :retry-label="t.retry"
-        @retry="reload()"
-      >
-        <a class="dynamic-feed__link" :href="nativeUrl">
-          {{ t.errorNative }}
-        </a>
-      </ErrorState>
+        :busy="isLoading"
+        :action-link="nativeLink"
+        @retry="retry"
+      />
 
       <EmptyState v-else :title="t.emptyTitle" :description="t.emptyDescription" />
 
       <BackToTopButton :show-top="showTop" @top="scrollToTop" />
 
       <!-- 追加失败的提示 + 重试（保留已有列表） -->
-      <p v-if="items.length && errorMessage" class="dynamic-feed__error" role="alert">
-        {{ errorMessage }}
-        <button class="dynamic-feed__retry" type="button" @click="retryNext">
-          {{ t.retry }}
-        </button>
-      </p>
+      <ErrorState
+        v-if="items.length && errorMessage"
+        compact
+        :title="t.errorTitle"
+        :message="errorMessage"
+        :retry-label="t.retry"
+        :busy="isLoading"
+        @retry="retry"
+      />
 
       <!-- 哨兵：无限滚动的触发点 -->
       <div ref="sentinelRef" class="dynamic-feed__sentinel" aria-hidden="true" />
 
-      <p v-if="isLoading && items.length" class="dynamic-feed__loading" role="status">
+      <p v-if="isLoading && items.length && !errorMessage" class="dynamic-feed__loading" role="status">
         {{ t.loading }}
       </p>
 
@@ -352,7 +343,7 @@ defineExpose({ reload, loadMore, selectTab, bridge })
         {{ t.loadMore }}
       </button>
 
-      <p v-if="items.length && noMore" class="dynamic-feed__end" role="status">
+      <p v-if="items.length && noMore && !errorMessage" class="dynamic-feed__end" role="status">
         {{ t.end }}
       </p>
     </section>

@@ -24,6 +24,7 @@ const props = defineProps<{
   errorMessage: string
   /** 原生页地址：错误态里「在原版页面打开」用它 */
   nativeUrl: string
+  hasFilters: boolean
 }>()
 
 defineEmits<{
@@ -48,12 +49,10 @@ const cards = computed(() => props.items.map(item => ({
         v-for="card in cards"
         :key="card.key"
         :video="card.video"
+        :data-search-card="card.key"
+        tabindex="-1"
         show-preview
       />
-    </div>
-
-    <div v-else-if="isLoading" class="search-grid__cards" aria-hidden="true">
-      <VideoCardSkeleton v-for="index in SEARCH_SKELETON_COUNT" :key="index" />
     </div>
 
     <ErrorState
@@ -62,12 +61,14 @@ const cards = computed(() => props.items.map(item => ({
       :message="errorMessage"
       :retry-label="t.retry"
       :fallback-hint="t.errorFallbackHint"
+      :busy="isLoading"
+      :action-link="{ href: nativeUrl, label: t.errorNative }"
       @retry="$emit('retry')"
-    >
-      <a class="search-grid__native" :href="nativeUrl">
-        {{ t.errorNative }}
-      </a>
-    </ErrorState>
+    />
+
+    <div v-else-if="isLoading" class="search-grid__cards" aria-hidden="true">
+      <VideoCardSkeleton v-for="index in SEARCH_SKELETON_COUNT" :key="index" />
+    </div>
 
     <!-- 空态：「换关键词」要回到顶部输入框，「清空筛选」一点就好 — 直接给按钮 -->
     <EmptyState
@@ -76,7 +77,7 @@ const cards = computed(() => props.items.map(item => ({
       :description="t.emptyDescription"
       icon="i-mingcute:search-line"
     >
-      <button class="search-grid__clear" type="button" @click="$emit('clearFilters')">
+      <button v-if="hasFilters" class="search-grid__clear" type="button" @click="$emit('clearFilters')">
         {{ t.emptyClearFilters }}
       </button>
       <a class="search-grid__native" :href="nativeUrl">

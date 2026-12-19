@@ -48,11 +48,15 @@ export function useFavorites() {
   const medias = ref<FavResourceApiItem[]>([])
   const selectedId = ref<number | undefined>()
 
-  const loading = ref(false)
+  const loadingFolders = ref(false)
+  const loadingPage = ref(false)
+  const loading = computed(() => loadingFolders.value || loadingPage.value)
   const loadingMore = ref(false)
   const loadedFolders = ref(false)
   const loaded = ref(false)
-  const error = ref('')
+  const folderError = ref('')
+  const pageError = ref('')
+  const error = computed(() => folderError.value || pageError.value)
   const needLogin = ref(false)
   const hasMore = ref(true)
   /** 收藏夹自身的封面（resource/list 的 data.info.cover；真机 info 里有 title / media_count） */
@@ -81,6 +85,7 @@ export function useFavorites() {
   let pn = 1
   /** 请求序号：切收藏夹时丢弃上一轮迟到响应 */
   let requestSeq = 0
+  let failedPage: number | undefined
 
   const cards = computed(() => medias.value.map(favResourceToCard))
 
@@ -121,47 +126,57 @@ export function useFavorites() {
   })))
 
   function resetContent() {
+    ++requestSeq
+    loadingPage.value = false
+    loadingMore.value = false
     medias.value = []
     pn = 1
     hasMore.value = true
     loaded.value = false
-    error.value = ''
+    pageError.value = ''
+    failedPage = undefined
     folderCover.value = ''
+    folderCount.value = 0
     keyword.value = ''
   }
 
   /** 拉收藏夹列表 */
-  async function loadFolders(mid: string): Promise<void> {
+  async function loadFolders(mid: string): Promise<boolean> {
+    loadingFolders.value = true
     try {
       folders.value = await fetchFavFolders(mid)
       loadedFolders.value = true
-      error.value = ''
+      folderError.value = ''
+      needLogin.value = false
+      return true
     }
     catch (err) {
-      error.value = toErrorMessage(err)
+      folderError.value = toErrorMessage(err)
       needLogin.value = isLoginRequiredError(err)
-      loadedFolders.value = true
+      return false
+    }
+    finally {
+      loadingFolders.value = false
     }
   }
 
   /** 拉一页收藏内容 */
-  async function loadPage(isFirst: boolean): Promise<void> {
+  async function loadPage(pageNumber: number): Promise<void> {
     if (selectedId.value === undefined)
       return
     const seq = ++requestSeq
-    if (isFirst)
-      loading.value = true
-    else
-      loadingMore.value = true
-    error.value = ''
+    const isFirst = pageNumber === 1
+    loadingPage.value = isFirst
+    loadingMore.value = !isFirst
 
     try {
-      const page = await fetchFavResources(selectedId.value, isFirst ? 1 : pn)
+      const page = await fetchFavResources(selectedId.value, pageNumber)
       if (seq !== requestSeq)
         return
 
       if (isFirst) {
         medias.value = page.items
+        selection.clearSelection()
       }
       else {
         medias.value = [
@@ -170,8 +185,11 @@ export function useFavorites() {
         ]
       }
 
-      pn = (isFirst ? 1 : pn) + 1
+      pn = pageNumber + 1
       hasMore.value = page.hasMore
+      pageError.value = ''
+      failedPage = undefined
+      needLogin.value = false
       if (page.info) {
         folderCover.value = page.info.cover ?? ''
         folderCount.value = Number(page.info.media_count) || 0
@@ -181,13 +199,13 @@ export function useFavorites() {
     catch (err) {
       if (seq !== requestSeq)
         return
-      error.value = toErrorMessage(err)
+      pageError.value = toErrorMessage(err)
+      failedPage = pageNumber
       needLogin.value = isLoginRequiredError(err)
-      loaded.value = true
     }
     finally {
       if (seq === requestSeq) {
-        loading.value = false
+        loadingPage.value = false
         loadingMore.value = false
       }
     }
@@ -195,42 +213,48 @@ export function useFavorites() {
 
   /** 选一个收藏夹（切换时清空内容重新拉第一页，并退出批量选择） */
   async function selectFolder(id: number) {
-    if (selectedId.value === id && loaded.value)
+    if (loadingFolders.value || selectedId.value === id)
       return
     selection.exitSelectMode()
     selectedId.value = id
     resetContent()
-    await loadPage(true)
+    await loadPage(1)
   }
 
-  /** 首次加载：先拉收藏夹，再选中第一个 */
+  /** 首次加载或刷新：仍存在的当前收藏夹优先于默认收藏夹。 */
   async function load(mid: string) {
-    loading.value = true
-    needLogin.value = false
-    error.value = ''
-    try {
-      await loadFolders(mid)
-      const first = folders.value[0]
-      if (first?.id !== undefined) {
-        selectedId.value = first.id
-        resetContent()
-        await loadPage(true)
-      }
-      else {
-        loaded.value = true
-        hasMore.value = false
-      }
+    if (loading.value || loadingMore.value || pending.value)
+      return
+    if (!await loadFolders(mid))
+      return
+    const id = selectedFolder.value?.id ?? folders.value[0]?.id
+    if (id === undefined) {
+      selectedId.value = undefined
+      resetContent()
+      hasMore.value = false
     }
-    finally {
-      loading.value = false
+    else if (id === selectedId.value) {
+      await loadPage(1)
     }
+    else {
+      await selectFolder(id)
+    }
+  }
+
+  async function retry(mid: string) {
+    if (loading.value || loadingMore.value || pending.value)
+      return
+    if (folderError.value)
+      await load(mid)
+    else if (failedPage !== undefined)
+      await loadPage(failedPage)
   }
 
   /** 加载更多收藏内容 */
   async function loadMore() {
-    if (loading.value || loadingMore.value || !hasMore.value || !loaded.value)
+    if (loading.value || loadingMore.value || !hasMore.value || !loaded.value || error.value)
       return
-    await loadPage(false)
+    await loadPage(pn)
   }
 
   /** 是否是音频收藏（音频的 id 不是 aid，不能加稍后再看） */
@@ -280,6 +304,8 @@ export function useFavorites() {
 
   /** 新建收藏夹（成功后刷新列表并选中新夹） */
   async function createFolder(mid: string): Promise<{ ok: boolean, reason?: string }> {
+    if (pending.value || loadingFolders.value)
+      return { ok: false, reason: 'busy' }
     const name = createDraft.value.trim()
     if (!name)
       return { ok: false, reason: 'empty' }
@@ -293,12 +319,12 @@ export function useFavorites() {
       if (!result.ok)
         return { ok: false, reason: result.reason }
 
-      await loadFolders(mid)
+      const refreshed = await loadFolders(mid)
       const created = folders.value.find(folder => !beforeIds.has(folder.id))
         ?? folders.value.find(folder => folder.title === name)
       creating.value = false
       createDraft.value = ''
-      if (created?.id !== undefined)
+      if (refreshed && created?.id !== undefined)
         await selectFolder(created.id)
       return { ok: true }
     }
@@ -309,6 +335,8 @@ export function useFavorites() {
 
   /** 重命名收藏夹 */
   async function renameFolder(id: number, title: string): Promise<string | null> {
+    if (pending.value || loadingFolders.value)
+      return 'busy'
     const name = title.trim()
     if (!name)
       return 'empty'
@@ -331,6 +359,8 @@ export function useFavorites() {
 
   /** 删除收藏夹（删的是当前夹时回退到第一个） */
   async function removeFolder(id: number): Promise<string | null> {
+    if (pending.value || loadingFolders.value)
+      return 'busy'
     pendingAction.value = true
     try {
       const result = await deleteFavFolder(id)
@@ -342,13 +372,12 @@ export function useFavorites() {
       if (wasSelected) {
         const next = folders.value[0]
         if (next?.id !== undefined) {
-          selectedId.value = next.id
-          resetContent()
-          await loadPage(true)
+          await selectFolder(next.id)
         }
         else {
           selectedId.value = undefined
-          medias.value = []
+          selection.exitSelectMode()
+          resetContent()
           loaded.value = true
           hasMore.value = false
           loadedFolders.value = true
@@ -379,6 +408,7 @@ export function useFavorites() {
     folderCover,
     cards,
     filteredCards,
+    loadingFolders,
     loading,
     loadingMore,
     loadedFolders,
@@ -401,7 +431,7 @@ export function useFavorites() {
     openCreate,
     closeCreate,
     load,
-    loadFolders,
+    retry,
     loadMore,
     selectFolder,
     isAudioKey,
@@ -416,7 +446,6 @@ export function useFavorites() {
     renameFolder,
     removeFolder,
     playAllUrl,
-    resetContent,
     scope: LIST_SCOPE.favorites,
   }
 }

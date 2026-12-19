@@ -35,6 +35,7 @@ export function skipReason(): string {
 export interface LaunchOptions {
   /** 允许新标签页（Enter 打开卡片的用例需要） */
   allowPopups?: boolean
+  backForwardCache?: boolean
   viewport?: { width: number, height: number }
 }
 
@@ -44,10 +45,13 @@ export interface LaunchOptions {
  * 所有需要扩展的 spec 都用它，避免每个用例重复写 args / channel / viewport。
  */
 export async function launchExtension(options: LaunchOptions = {}): Promise<BrowserContext> {
-  const { allowPopups = false, viewport = { width: 1440, height: 900 } } = options
+  const { allowPopups = false, backForwardCache = false, viewport = { width: 1440, height: 900 } } = options
   return chromium.launchPersistentContext('', {
     channel: 'chromium',
     headless: true,
+    ignoreDefaultArgs: backForwardCache
+      ? ['--disable-back-forward-cache']
+      : [],
     args: [
       `--disable-extensions-except=${EXTENSION_DIR}`,
       `--load-extension=${EXTENSION_DIR}`,

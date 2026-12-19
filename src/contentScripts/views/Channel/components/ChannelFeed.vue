@@ -19,10 +19,11 @@ import ErrorState from '~/components/Feedback/ErrorState.vue'
 import VideoCard from '~/components/VideoCard/VideoCard.vue'
 import { useBewlyApp } from '~/composables/useAppProvider'
 import { useListPageActions } from '~/composables/useListPageActions'
+import { buildNativePageUrl } from '~/utils/page'
 import { FEED_FIRST_DISPLAY_ID } from '../constants'
 import { fetchRegionFeed } from '../fetcher'
 import { useChannelI18n } from '../i18n'
-import { appendArchives, toVideoCard } from '../utils'
+import { appendArchives, archiveKey, toVideoCard } from '../utils'
 
 const props = defineProps<{
   /** 分区 feed 编号（真机里动画 = 1005，见 dom.ts 的 discoverFromRegion） */
@@ -40,82 +41,88 @@ const SENTINEL_MARGIN = '600px'
 /** 首屏自动补页的次数上限（安全阀，见 loadMore 尾部说明） */
 const AUTO_FILL_LIMIT = 5
 
-const archives = ref<RegionArchive[]>(props.initial)
+const archives = shallowRef(appendArchives([], props.initial))
+const cards = computed(() => archives.value.map(archive => ({
+  key: archiveKey(archive),
+  video: toVideoCard(archive),
+})))
 const isLoading = ref<boolean>(false)
-const noMore = ref<boolean>(false)
-const errorMessage = ref<string>('')
+const noMore = ref(props.initial.length === 0)
+const failure = ref<{ displayId: number, message: string }>()
+const canAppend = computed(() => !isLoading.value && !noMore.value && !failure.value)
 /** 下一页要请求的 `display_id`（第一页是 2，所以下一页是 3） */
 const nextDisplayId = ref<number>(FEED_FIRST_DISPLAY_ID + 1)
 /** 首屏「自动补页」已尝试次数（安全阀，见到 AUTO_FILL_LIMIT 就停，改由滚动 / 按钮触发） */
-const autoFillAttempts = ref<number>(0)
+let autoFillAttempts = 0
 
 const sentinelRef = ref<HTMLElement | null>(null)
 let observer: IntersectionObserver | null = null
+let disposed = false
 
-/** 原生页地址：错误态里的「在原版页面打开」用它 */
-const nativeUrl = computed(() => window.location.href)
+const nativeUrl = buildNativePageUrl()
 
-async function loadMore() {
-  if (isLoading.value || noMore.value)
+async function loadPage(displayId: number) {
+  if (disposed || isLoading.value)
     return
 
   isLoading.value = true
   try {
-    const page = await fetchRegionFeed(props.fromRegion, nextDisplayId.value)
-    if (page.noMore) {
-      noMore.value = true
+    const page = await fetchRegionFeed(props.fromRegion, displayId)
+    if (disposed)
       return
-    }
-    archives.value = appendArchives(archives.value, page.archives)
-    nextDisplayId.value += 1
-    errorMessage.value = ''
+    if (displayId === FEED_FIRST_DISPLAY_ID)
+      archives.value = appendArchives([], page.archives)
+    else if (page.archives.length)
+      archives.value = appendArchives(archives.value, page.archives)
+
+    noMore.value = page.noMore
+    nextDisplayId.value = displayId + 1
+    failure.value = undefined
   }
   catch (error) {
-    errorMessage.value = error instanceof Error
-      ? error.message
-      : String(error)
+    if (!disposed) {
+      failure.value = {
+        displayId,
+        message: error instanceof Error
+          ? error.message
+          : String(error),
+      }
+    }
   }
   finally {
     isLoading.value = false
   }
 
-  // 首屏 / 补页没填满一屏时继续补，避免「到底了但没内容」。
-  // `autoFillAttempts` 是安全阀：接口一直返回满页、而容器高度又算不出来时，
-  // 无限自动补页会把请求打爆（人工滚动触发的那条路径不受它限制）。
-  if (!noMore.value && !errorMessage.value && !isLoading.value && autoFillAttempts.value < AUTO_FILL_LIMIT) {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      void loadMore()
-    }
-  }
+  void autoFill()
 }
 
-/** 重试：保留已有列表，只重试下一页 */
+async function autoFill() {
+  if (disposed || !canAppend.value || autoFillAttempts >= AUTO_FILL_LIMIT || await haveScrollbar())
+    return
+  if (disposed || !canAppend.value)
+    return
+  autoFillAttempts += 1
+  void loadMore()
+}
+
+function loadMore() {
+  if (canAppend.value)
+    void loadPage(nextDisplayId.value)
+}
+
 function retry() {
-  errorMessage.value = ''
-  void loadMore()
+  if (failure.value)
+    void loadPage(failure.value.displayId)
 }
 
-/** 整页刷新（覆盖层的「刷新」动作）：回到第一页重新拉 */
+/** 刷新成功后才替换当前列表。 */
 function refresh() {
-  archives.value = []
-  nextDisplayId.value = FEED_FIRST_DISPLAY_ID
-  noMore.value = false
-  errorMessage.value = ''
-  autoFillAttempts.value = 0
-  void loadMore()
+  autoFillAttempts = 0
+  void loadPage(FEED_FIRST_DISPLAY_ID)
 }
 
 onMounted(() => {
-  // 首屏不足一屏时补页
-  void (async () => {
-    const scrollable = await haveScrollbar()
-    if (!scrollable) {
-      autoFillAttempts.value += 1
-      void loadMore()
-    }
-  })()
+  void autoFill()
 
   if (typeof IntersectionObserver === 'undefined')
     return
@@ -131,6 +138,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
   observer?.disconnect()
   observer = null
 })
@@ -145,32 +153,30 @@ useListPageActions({
 
 <template>
   <section class="channel-feed">
-    <div v-if="archives.length" class="channel-feed__grid">
+    <div v-if="cards.length" class="channel-feed__grid">
       <VideoCard
-        v-for="archive in archives"
-        :key="archive.bvid || archive.aid"
-        :video="toVideoCard(archive)"
+        v-for="card in cards"
+        :key="card.key"
+        :video="card.video"
         show-preview
       />
     </div>
 
     <!-- 首屏骨架（`mount.ts` 已预取第一页，正常看不到；刷新后短暂出现） -->
-    <div v-else-if="isLoading" class="channel-feed__grid" aria-hidden="true">
+    <div v-else-if="isLoading && !failure" class="channel-feed__grid" aria-hidden="true">
       <VideoCardSkeleton v-for="index in SKELETON_COUNT" :key="index" />
     </div>
 
     <ErrorState
-      v-else-if="errorMessage"
+      v-else-if="failure"
       :title="t.errorTitle"
-      :message="errorMessage"
+      :message="failure.message"
       :retry-label="t.retry"
       :fallback-hint="t.errorFallbackHint"
-      @retry="refresh"
-    >
-      <a class="channel-feed__link" :href="nativeUrl">
-        {{ t.errorNative }}
-      </a>
-    </ErrorState>
+      :busy="isLoading"
+      :action-link="{ href: nativeUrl, label: t.errorNative }"
+      @retry="retry"
+    />
 
     <!-- 空态：给「去热门」与「原版页面」两条明确出路，而不是只留一句说明 -->
     <EmptyState v-else :title="t.emptyTitle" :description="t.emptyDescription">
@@ -182,23 +188,25 @@ useListPageActions({
       </a>
     </EmptyState>
 
-    <!-- 追加失败的提示 + 重试（保留已有列表） -->
-    <p v-if="archives.length && errorMessage" class="channel-feed__error" role="alert">
-      {{ errorMessage }}
-      <button class="channel-feed__retry" type="button" @click="retry">
-        {{ t.retry }}
-      </button>
-    </p>
+    <ErrorState
+      v-if="cards.length && failure"
+      compact
+      :title="t.errorTitle"
+      :message="failure.message"
+      :retry-label="t.retry"
+      :busy="isLoading"
+      @retry="retry"
+    />
 
     <!-- 哨兵：无限滚动的触发点 -->
     <div ref="sentinelRef" class="channel-feed__sentinel" aria-hidden="true" />
 
-    <p v-if="isLoading && archives.length" class="channel-feed__loading" role="status">
+    <p v-if="isLoading && cards.length && !failure" class="channel-feed__loading" role="status">
       {{ t.loading }}
     </p>
 
     <button
-      v-if="archives.length && !noMore && !isLoading"
+      v-if="cards.length && canAppend"
       class="channel-feed__more"
       type="button"
       @click="loadMore"
@@ -206,8 +214,8 @@ useListPageActions({
       {{ t.loadMore }}
     </button>
 
-    <p v-if="archives.length && noMore" class="channel-feed__end" role="status">
-      {{ t.emptyTitle }}
+    <p v-if="cards.length && noMore && !failure" class="channel-feed__end" role="status">
+      {{ t.end }}
     </p>
   </section>
 </template>

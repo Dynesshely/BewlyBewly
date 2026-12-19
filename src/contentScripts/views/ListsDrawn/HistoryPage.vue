@@ -81,7 +81,6 @@ const subtitle = computed(() => (history.paused.value
   ? tl('historyPausedSubtitle')
   : tl('historySubtitle')))
 const showSkeleton = computed(() => history.loading.value && !history.loaded.value)
-const showError = computed(() => Boolean(history.error.value) && history.cards.value.length === 0)
 const showEmpty = computed(() => (
   !history.loading.value
   && history.loaded.value
@@ -106,6 +105,8 @@ const emptyState = computed(() => {
 })
 
 onMounted(() => {
+  if (!loggedIn.value)
+    return
   void history.load()
   void history.refreshPausedState()
 })
@@ -241,7 +242,7 @@ function jumpToLoginPage() {
 
 <template>
   <div class="bewly-list-page lists-drawn-page" data-bewly-lists-drawn="history">
-    <template v-if="loggedIn">
+    <template v-if="loggedIn && !history.needLogin.value">
       <ListPageHeader :title="tl('historyTitle')" :subtitle="subtitle">
         <template #actions>
           <Button size="small" :disabled="history.pending.value" @click="handleClearAll">
@@ -305,16 +306,6 @@ function jumpToLoginPage() {
 
       <ListSkeleton v-if="showSkeleton" :view-mode="viewMode" />
 
-      <ListsErrorState
-        v-else-if="showError"
-        :title="tl('errorTitle')"
-        :message="history.error.value"
-        :retry-label="tl('retry')"
-        :native-url="NATIVE_URL"
-        :native-label="tl('openNative')"
-        @retry="history.load()"
-      />
-
       <ListEmptyState
         v-else-if="showEmpty"
         :title="emptyState.title"
@@ -338,16 +329,28 @@ function jumpToLoginPage() {
           @toggle-select="history.toggleSelect"
         />
 
-        <div v-if="history.hasMore.value" class="lists-load-more">
+        <div v-if="history.hasMore.value && !history.error.value" class="lists-load-more">
           <Button size="small" :disabled="history.loadingMore.value" @click="history.loadMore()">
             {{ history.loadingMore.value ? tl('loadingMore') : tl('loadMore') }}
           </Button>
           <span class="lists-load-more__note">{{ tl('loadedCount', { count: sortedCards.length }) }}</span>
         </div>
-        <p v-else-if="sortedCards.length > 0" class="lists-end">
+        <p v-else-if="sortedCards.length > 0 && !history.error.value" class="lists-end">
           {{ tl('noMore') }}
         </p>
       </template>
+
+      <ListsErrorState
+        v-if="history.error.value"
+        :title="tl('errorTitle')"
+        :message="history.error.value"
+        :retry-label="tl('retry')"
+        :native-url="history.cards.value.length ? undefined : NATIVE_URL"
+        :native-label="tl('openNative')"
+        :compact="history.cards.value.length > 0"
+        :busy="history.loading.value || history.loadingMore.value"
+        @retry="history.retry()"
+      />
     </template>
 
     <Empty v-else mt-6 :description="$t('common.please_log_in_first')">

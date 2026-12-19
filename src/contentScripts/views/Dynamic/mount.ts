@@ -50,6 +50,7 @@ import { setupApp } from '~/logic/common-setup'
 import { getUserID } from '~/utils/cookie'
 import { injectCSS, scrollToTop } from '~/utils/dom'
 import { resolveModuleLocale } from '~/utils/moduleI18n'
+import { isNativePageRequested } from '~/utils/page'
 import {
   DYNAMIC_DRAWN_ACTIVE_CLASS,
   DYNAMIC_DRAWN_HIDDEN_ATTR,
@@ -68,7 +69,6 @@ interface DynamicMount {
   shell: HTMLElement
   styleEl: HTMLStyleElement
   observer: MutationObserver
-  tab: DynamicTabId
   /** DynamicPage 在 setup 里填好的调用通道（路由同步用） */
   bridge: DynamicPageBridge
 }
@@ -82,6 +82,10 @@ let routeTimer: number | null = null
 let mounting: Promise<boolean> | null = null
 /** 路由监听解绑函数 */
 let stopRouteWatch: (() => void) | null = null
+
+function shouldOwnPage(): boolean {
+  return isDynamicPageHost() && isOwnedDynamicPath() && !isNativePageRequested()
+}
 
 /** 隐藏原生动态页（幂等；只动本模块标记过的节点） */
 function hideNativePage(): void {
@@ -202,9 +206,7 @@ async function doSetup(): Promise<boolean> {
   // 闸门 1：iframe / 主机 / 路径
   if (window.self !== window.top)
     return false
-  if (!isDynamicPageHost())
-    return false
-  if (!isOwnedDynamicPath())
+  if (!shouldOwnPage())
     return false
 
   if (!document.body) {
@@ -235,7 +237,7 @@ async function doSetup(): Promise<boolean> {
     return false
 
   // 闸门 5：预取期间路由可能已经变了
-  if (!isOwnedDynamicPath() || parseDynamicTab() !== tab)
+  if (!shouldOwnPage() || parseDynamicTab() !== tab)
     return false
 
   // 到这里才开始动原生 DOM
@@ -291,7 +293,6 @@ async function doSetup(): Promise<boolean> {
     shell,
     styleEl,
     observer,
-    tab,
     bridge,
   }
   everMounted = true
@@ -333,7 +334,7 @@ export function isDynamicDrawnPageMounted(): boolean {
  */
 function syncRoute(): void {
   routeTimer = null
-  const shouldOwn = isDynamicPageHost() && isOwnedDynamicPath()
+  const shouldOwn = shouldOwnPage()
 
   if (current) {
     if (!shouldOwn) {
@@ -342,11 +343,7 @@ function syncRoute(): void {
     }
     // 地址栏切了 tab（用户按后退，或原生 tab 被点）：把新 tab 推给页面，
     // 页面自己去拉第 1 页，不重挂载（避免整页重建 + 覆盖层闪烁）。
-    const tab = parseDynamicTab()
-    if (tab !== current.tab) {
-      current.tab = tab
-      current.bridge.selectTab?.(tab)
-    }
+    current.bridge.selectTab?.(parseDynamicTab())
     return
   }
 

@@ -8,7 +8,7 @@
  *      B 站页面自身就是用同样的 origin + credentials 调这些接口的，CDP 真机已验证可用；
  *      失败时由调用方展示错误态并提供「在原版页面打开」的回退链接。
  */
-import type { PopularVideoItem, PreciousData, WeeklyIssue, WeeklyIssueConfig } from './types'
+import type { PopularVideoItem, PreciousData, RankPgcRankItem, WeeklyIssue, WeeklyIssueConfig } from './types'
 import type { List as RankVideoItem } from '~/models/video/ranking'
 
 import api from '~/utils/api'
@@ -46,10 +46,15 @@ async function requestJson<T>(path: string): Promise<T> {
   }
 }
 
-function assertData<T>(value: any, fallback: string): T {
-  if (value === undefined || value === null)
+function requireData<T>(response: JsonResponse<T> | undefined, fallback: string): T {
+  if (response?.code !== 0) {
+    throw new Error(response?.message || (response?.code === undefined
+      ? fallback
+      : `API code ${response.code}`))
+  }
+  if (response.data === undefined || response.data === null)
     throw new Error(fallback)
-  return value as T
+  return response.data
 }
 
 export interface PopularFeedPage {
@@ -61,9 +66,7 @@ export interface PopularFeedPage {
 /** 综合热门（无限流，`no_more` 由接口给出） */
 export async function getPopularFeed(pn: number, ps: number): Promise<PopularFeedPage> {
   const response = await api.video.getPopularVideos({ pn, ps })
-  const data = assertData<{ list?: PopularVideoItem[], no_more?: boolean }>(response?.data, 'popular feed failed')
-  if (response?.code !== 0)
-    throw new Error(response?.message || `API code ${response?.code}`)
+  const data = requireData<{ list?: PopularVideoItem[], no_more?: boolean }>(response, 'popular feed failed')
   return {
     list: data.list ?? [],
     noMore: Boolean(data.no_more),
@@ -73,18 +76,14 @@ export async function getPopularFeed(pn: number, ps: number): Promise<PopularFee
 /** 排行榜（视频分区） */
 export async function getRankVideos(rid: number): Promise<RankVideoItem[]> {
   const response = await api.ranking.getRankingVideos({ rid, type: 'all' })
-  const data = assertData<{ list?: RankVideoItem[] }>(response?.data, 'ranking failed')
-  if (response?.code !== 0)
-    throw new Error(response?.message || `API code ${response?.code}`)
+  const data = requireData<{ list?: RankVideoItem[] }>(response, 'ranking failed')
   return data.list ?? []
 }
 
 /** 排行榜（番剧 / 国创 / 纪录片 / 电影 / 电视剧 / 综艺） */
-export async function getRankPgc(seasonType: number): Promise<any[]> {
+export async function getRankPgc(seasonType: number): Promise<RankPgcRankItem[]> {
   const response = await api.ranking.getRankingPgc({ season_type: seasonType })
-  const data = assertData<{ list?: any[] }>(response?.data, 'pgc ranking failed')
-  if (response?.code !== 0)
-    throw new Error(response?.message || `API code ${response?.code}`)
+  const data = requireData<{ list?: RankPgcRankItem[] }>(response, 'pgc ranking failed')
   return data.list ?? []
 }
 

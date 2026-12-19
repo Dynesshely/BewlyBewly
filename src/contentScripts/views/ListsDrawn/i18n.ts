@@ -121,6 +121,8 @@ export interface ListsMessages {
   favoritesCreateOk: string
   favoritesCreateFailed: string
   favoritesRename: string
+  favoritesManage: string
+  favoritesSave: string
   favoritesRenamedOk: string
   favoritesRenameFailed: string
   favoritesDelete: string
@@ -232,6 +234,8 @@ const CMN_CN: ListsMessages = {
   favoritesCreateOk: '收藏夹已创建',
   favoritesCreateFailed: '创建收藏夹失败，请稍后重试',
   favoritesRename: '重命名',
+  favoritesManage: '管理收藏夹：{name}',
+  favoritesSave: '保存',
   favoritesRenamedOk: '收藏夹已重命名',
   favoritesRenameFailed: '重命名失败，请稍后重试',
   favoritesDelete: '删除收藏夹',
@@ -343,6 +347,8 @@ const CMN_TW: ListsMessages = {
   favoritesCreateOk: '收藏夾已新增',
   favoritesCreateFailed: '新增收藏夾失敗，請稍後重試',
   favoritesRename: '重新命名',
+  favoritesManage: '管理收藏夾：{name}',
+  favoritesSave: '儲存',
   favoritesRenamedOk: '收藏夾已重新命名',
   favoritesRenameFailed: '重新命名失敗，請稍後重試',
   favoritesDelete: '刪除收藏夾',
@@ -452,6 +458,8 @@ const JYUT: ListsMessages = {
   favoritesCreateOk: '收藏夾開好咗',
   favoritesCreateFailed: '開收藏夾失敗，轉頭再試',
   favoritesRename: '改名',
+  favoritesManage: '管理收藏夾：{name}',
+  favoritesSave: '儲存',
   favoritesRenamedOk: '收藏夾改好名',
   favoritesRenameFailed: '改名失敗，轉頭再試',
   favoritesDelete: '刪除收藏夾',
@@ -563,6 +571,8 @@ const EN: ListsMessages = {
   favoritesCreateOk: 'Folder created',
   favoritesCreateFailed: 'Failed to create folder, please try again',
   favoritesRename: 'Rename',
+  favoritesManage: 'Manage folder: {name}',
+  favoritesSave: 'Save',
   favoritesRenamedOk: 'Folder renamed',
   favoritesRenameFailed: 'Failed to rename, please try again',
   favoritesDelete: 'Delete folder',

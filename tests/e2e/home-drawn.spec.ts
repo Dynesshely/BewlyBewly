@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { extensionBuilt, launchExtension, seedFakeLoginCookies, skipReason } from './utils'
+import { extensionBuilt, launchExtension, patchExtensionSettings, seedFakeLoginCookies, skipReason, stubBackgroundJson, stubPageJson } from './utils'
 
 function recommendation(id: number) {
   const bvid = `BV1Test${String(id).padStart(5, '0')}`
@@ -165,4 +165,152 @@ test.describe('自绘首页', () => {
       await context.close()
     }
   })
+
+  for (const backForwardCache of [true, false]) {
+    test(`从视频后退恢复列表、滚动和键盘操作（${backForwardCache ? 'BFCache' : '重新加载文档'}）`, async () => {
+      const context = await launchExtension({
+        backForwardCache,
+        viewport: { width: 900, height: 700 },
+      })
+      try {
+        await seedFakeLoginCookies(context)
+        await patchExtensionSettings(context, {
+          keyboardSpaceAction: 'currentTab',
+          videoCardLinkOpenMode: 'currentTab',
+        })
+        await stubBackgroundJson(context, [
+          {
+            match: 'bilibili.com',
+            body: { code: -101 },
+          },
+        ])
+        const page = context.pages()[0] ?? await context.newPage()
+        await page.addInitScript(() => {
+          window.addEventListener('pageshow', (event) => {
+            document.documentElement.dataset.restoredFromCache = String(event.persisted)
+          })
+        })
+        await page.route('https://www.bilibili.com/**', route => route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><html><body><main id="app"></main></body></html>',
+        }))
+        await page.route('https://i0.hdslb.com/**', route => route.abort())
+        await page.route('https://api.bilibili.com/**', route => route.abort())
+        let firstPageRequests = 0
+        await stubPageJson(page, [
+          {
+            match: '/x/web-interface/nav',
+            body: {
+              code: 0,
+              data: {
+                wbi_img: {
+                  img_url: 'https://i0.hdslb.com/bfs/wbi/0123456789abcdef0123456789abcdef.png',
+                  sub_url: 'https://i0.hdslb.com/bfs/wbi/abcdef0123456789abcdef0123456789.png',
+                },
+              },
+            },
+          },
+          {
+            match: '/x/web-interface/wbi/index/top/feed/rcmd',
+            body: (requestUrl: string) => {
+              const index = Number(new URL(requestUrl).searchParams.get('fresh_idx'))
+              if (index === 1)
+                firstPageRequests += 1
+              const start = (index - 1) * 12 + (firstPageRequests - 1) * 100 + 1
+              const item = index <= 2
+                ? Array.from({ length: 12 }, (_, i) => recommendation(start + i))
+                : []
+              return {
+                code: 0,
+                data: { item },
+              }
+            },
+          },
+          {
+            match: '/x/web-interface/history/cursor',
+            body: {
+              code: 0,
+              data: { list: [] },
+            },
+          },
+        ])
+
+        await page.goto('https://www.bilibili.com/')
+        const home = page.locator('#bewly-home-drawn-root')
+        const shell = home.locator('.bewly-home-shell')
+        const cards = home.locator('[data-bewly-home-card]')
+        const active = home.locator('[data-keyboard-active]')
+        await expect(cards.first()).toContainText('Fixture video 1')
+        await shell.evaluate(el => el.scrollTop = el.scrollHeight)
+        await expect(cards).toHaveCount(24)
+        await page.keyboard.press('End')
+        for (let i = 0; i < 6; i++)
+          await page.keyboard.press('ArrowLeft')
+        await expect(active).toHaveAttribute('data-video-title', 'Fixture video 18')
+        await shell.evaluate((el) => {
+          const card = el.querySelector('[data-keyboard-active]')!
+          el.scrollTop += card.getBoundingClientRect().top - el.getBoundingClientRect().top - 180
+        })
+        const activeOffset = () => active.evaluate(card =>
+          card.getBoundingClientRect().top - card.closest('.bewly-home-shell')!.getBoundingClientRect().top,
+        )
+        const offset = await activeOffset()
+
+        await Promise.all([
+          page.waitForURL('**/video/BV1Test00018**'),
+          page.keyboard.press('Space'),
+        ])
+        await page.evaluate(() => history.back())
+        await expect(page).toHaveURL('https://www.bilibili.com/')
+
+        await expect(page.locator('html')).toHaveAttribute('data-restored-from-cache', String(backForwardCache))
+        await expect(home).toHaveCount(1)
+        await expect(cards).toHaveCount(24)
+        await expect(active).toHaveAttribute('data-video-title', 'Fixture video 18')
+        await expect(active).toBeFocused()
+        await expect.poll(async () => Math.abs(await activeOffset() - offset)).toBeLessThanOrEqual(8)
+        expect(firstPageRequests).toBe(1)
+        await page.keyboard.press('ArrowLeft')
+        await expect(active).toHaveAttribute('data-video-title', 'Fixture video 17')
+        await expect(active).toBeFocused()
+
+        if (!backForwardCache) {
+          await page.evaluate(() => history.pushState(null, '', '?page=Search'))
+          await expect(home).toHaveCount(0)
+          await page.evaluate(() => history.back())
+          await expect(page).toHaveURL('https://www.bilibili.com/')
+          await expect(cards).toHaveCount(24)
+          await expect(active).toHaveAttribute('data-video-title', 'Fixture video 17')
+          expect(firstPageRequests).toBe(1)
+
+          await page.reload()
+          await expect(cards.first()).toContainText('Fixture video 101')
+          await expect.poll(() => shell.evaluate(el => el.scrollTop)).toBe(0)
+          expect(firstPageRequests).toBe(2)
+
+          // 走鼠标同标签页入口，把快照时间拨到过期，再确认返回会请求新推荐。
+          await Promise.all([
+            page.waitForURL('**/video/BV1Test00101**'),
+            cards.first().locator('a[href*="/video/"]').first().click(),
+          ])
+          const savedVisits = await page.evaluate(() => {
+            const key = 'bewly-home-visits-v2'
+            const visits = JSON.parse(sessionStorage.getItem(key) ?? '[]') as { savedAt: number }[]
+            visits.forEach(visit => visit.savedAt = 0)
+            sessionStorage.setItem(key, JSON.stringify(visits))
+            return visits.length
+          })
+          expect(savedVisits).toBeGreaterThan(0)
+          await page.evaluate(() => history.back())
+          await expect(page).toHaveURL('https://www.bilibili.com/')
+          await expect(cards.first()).toContainText('Fixture video 201')
+          await expect.poll(() => shell.evaluate(el => el.scrollTop)).toBe(0)
+          expect(firstPageRequests).toBe(3)
+        }
+      }
+      finally {
+        await context.close()
+      }
+    })
+  }
 })

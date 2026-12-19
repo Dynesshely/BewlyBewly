@@ -29,12 +29,13 @@
  *             └ <SearchPage />                     Vue 应用挂在这里
  */
 import type { App } from 'vue'
-import type { SearchFiltersState, SearchPageBridge, SearchVideoPage } from './types'
+import type { SearchPageBridge, SearchRouteState, SearchVideoPage } from './types'
 import type { BewlyAppProvider } from '~/composables/useAppProvider'
 import { createApp, nextTick, ref } from 'vue'
 import { AppPage } from '~/enums/appEnums'
 import { setupApp } from '~/logic/common-setup'
 import { injectCSS, scrollToTop } from '~/utils/dom'
+import { isNativePageRequested } from '~/utils/page'
 import {
   NATIVE_PAGE_SELECTOR,
   SEARCH_DRAWN_ACTIVE_CLASS,
@@ -47,11 +48,12 @@ import SearchPage from './SearchPage.vue'
 import searchCss from './styles/search-drawn.scss?inline'
 import {
   isOwnedSearchPath,
+  isSameRoute,
   isSearchPageHost,
-  parseSearchFilters,
   parseSearchKeyword,
-  parseSearchPage,
+  parseSearchRoute,
 } from './utils'
+import { getSearchVisitKey, readSearchVisit } from './visit'
 
 interface SearchMount {
   app: App
@@ -128,16 +130,9 @@ function createProvider(shell: HTMLElement, host: HTMLElement): BewlyAppProvider
 }
 
 /** 预取结果：拿不到第一页就返回 null（= 不接管） */
-interface PrefetchResult extends SearchVideoPage {
-  keyword: string
-  page: number
-  filters: SearchFiltersState
-}
-
-async function prefetch(keyword: string, page: number, filters: SearchFiltersState): Promise<PrefetchResult | null> {
+async function prefetch({ keyword, page, filters }: SearchRouteState): Promise<SearchVideoPage | null> {
   try {
-    const result = await fetchSearchVideos(keyword, page, filters)
-    return { ...result, keyword, page, filters }
+    return await fetchSearchVideos(keyword, page, filters)
   }
   catch (error) {
     console.warn('[bewly] search drawn: search/type failed, fallback to native', error)
@@ -169,16 +164,11 @@ export async function setupSearchDrawnPage(): Promise<boolean> {
 async function doSetup(): Promise<boolean> {
   if (window.self !== window.top)
     return false
-  if (!isSearchPageHost())
-    return false
-  if (!isOwnedSearchPath())
+  if (!shouldOwnPage())
     return false
 
-  const keyword = parseSearchKeyword()
-  // 没有关键词就没有可拉的结果（接口对空 keyword 返回 -400），交给原生页
-  if (!keyword)
-    return false
-
+  const route = parseSearchRoute()
+  const path = location.pathname
   if (!document.body) {
     await new Promise<void>((resolve) => {
       if (document.body)
@@ -192,15 +182,15 @@ async function doSetup(): Promise<boolean> {
   if (document.getElementById(SEARCH_DRAWN_ROOT_ID))
     return true
 
-  const page = parseSearchPage()
-  const filters = parseSearchFilters()
-  const data = await prefetch(keyword, page, filters)
+  const visitKey = getSearchVisitKey(route)
+  const visit = readSearchVisit(visitKey)
+  const data = visit ?? await prefetch(route)
   if (!data)
     return false
 
   // 预取期间用户可能已经导航走（SPA pushState / 后退）。此时关键词或路径不再匹配
   // 就放弃接管，否则会把上一个关键词的结果盖到新页面上。
-  if (parseSearchKeyword() !== keyword || !isOwnedSearchPath())
+  if (!shouldOwnPage() || location.pathname !== path || !isSameRoute(parseSearchRoute(), route))
     return false
 
   // 到这里才开始动原生 DOM
@@ -231,12 +221,14 @@ async function doSetup(): Promise<boolean> {
   document.body.appendChild(host)
 
   const app = createApp(SearchPage, {
-    initialKeyword: data.keyword,
+    initialKeyword: route.keyword,
     initialPage: data.page,
-    initialFilters: data.filters,
+    initialFilters: route.filters,
     initialItems: data.items,
     initialTotal: data.total,
     initialNumPages: data.numPages,
+    initialVisit: visit,
+    initialVisitKey: visitKey,
   })
   // 与主 App 共用同一套插件（pinia / i18n / toast / 全局组件），pinia 是 common-setup 里的单例
   void setupApp(app)
@@ -293,6 +285,7 @@ export function isSearchDrawnPageMounted(): boolean {
 /** 当前视图是否「应该由本模块接管」 */
 function shouldOwnPage(): boolean {
   return isSearchPageHost() && isOwnedSearchPath() && Boolean(parseSearchKeyword())
+    && !isNativePageRequested()
 }
 
 /**
@@ -314,11 +307,7 @@ function syncRoute(): void {
       teardownSearchDrawnPage()
       return
     }
-    current.bridge.syncRoute?.({
-      keyword: parseSearchKeyword(),
-      page: parseSearchPage(),
-      filters: parseSearchFilters(),
-    })
+    current.bridge.syncRoute?.(parseSearchRoute())
     return
   }
 
@@ -329,7 +318,7 @@ function syncRoute(): void {
 function scheduleRouteSync(): void {
   if (routeTimer !== null)
     window.clearTimeout(routeTimer)
-  routeTimer = window.setTimeout(syncRoute, 300)
+  routeTimer = window.setTimeout(syncRoute, 0)
 }
 
 /** 开始监听路由（首次成功接管后自动调用一次；重复调用是幂等的） */

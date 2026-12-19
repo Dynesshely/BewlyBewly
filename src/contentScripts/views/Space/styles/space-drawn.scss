@@ -402,31 +402,11 @@ html.bewly-space-drawn body {
 }
 
 .space-grid__loading,
-.space-grid__end,
-.space-grid__error {
+.space-grid__end {
   margin: 0;
   font-size: var(--bew-fs-secondary);
   color: var(--bew-text-3);
   text-align: center;
-}
-
-.space-grid__error {
-  color: var(--bew-error-color);
-}
-
-.space-grid__retry {
-  margin-left: 8px;
-  padding: 2px 10px;
-  font-size: var(--bew-fs-secondary);
-  color: var(--bew-text-1);
-  cursor: pointer;
-  background: var(--bew-fill-2);
-  border: 0;
-  border-radius: var(--bew-radius-sm);
-}
-
-.space-grid__retry:hover {
-  background: var(--bew-fill-3);
 }
 
 .space-grid__more {
@@ -454,7 +434,7 @@ html.bewly-space-drawn body {
 }
 
 .space-grid__more:focus-visible,
-.space-grid__retry:focus-visible {
+.space-grid__link:focus-visible {
   outline: 2px solid var(--bew-theme-color);
   outline-offset: 2px;
 }

@@ -70,13 +70,15 @@ export function useWatchLater() {
     selection.exitSelectMode()
   }
 
-  /** 首次加载 / 重试：清空后重新拉全量 */
+  /** 首次加载 / 重试：成功后才替换列表 */
   async function load() {
+    if (loading.value)
+      return
     loading.value = true
-    error.value = ''
     needLogin.value = false
     try {
       items.value = await fetchWatchLaterList()
+      error.value = ''
       loaded.value = true
     }
     catch (err) {
@@ -95,9 +97,11 @@ export function useWatchLater() {
       items.value = await fetchWatchLaterList()
       loaded.value = true
       error.value = ''
+      needLogin.value = false
     }
     catch (err) {
       error.value = toErrorMessage(err)
+      needLogin.value = isLoginRequiredError(err)
     }
   }
 

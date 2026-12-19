@@ -48,13 +48,6 @@ export {
   teardownHomeDrawnPage,
   watchHomeDrawnRoute,
 } from './mount'
-export {
-  hasHomeDrawnScroll,
-  resetHomeDrawnScroll,
-  restoreHomeDrawnScroll,
-  saveHomeDrawnScroll,
-  takeHomeDrawnScroll,
-} from './scrollMemory'
 export type { HomeFeedData, HomeFeedItem, HomeFeedPage } from './types'
 export {
   appendItems,

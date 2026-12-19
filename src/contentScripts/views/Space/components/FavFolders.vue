@@ -13,6 +13,7 @@ import type { FavFolderCard } from '../drawnTypes'
 import EmptyState from '~/components/Feedback/EmptyState.vue'
 import ErrorState from '~/components/Feedback/ErrorState.vue'
 import SkeletonBlock from '~/components/Feedback/SkeletonBlock.vue'
+import { buildNativePageUrl } from '~/utils/page'
 import { fetchSpaceFavFolders } from '../fetcher'
 import { useSpaceI18n } from '../i18n'
 import { toFavFolderCard } from '../utils'
@@ -26,18 +27,18 @@ const isLoading = ref<boolean>(false)
 const loaded = ref<boolean>(false)
 const errorMessage = ref<string>('')
 
-const nativeUrl = computed(() => `https://space.bilibili.com/${props.mid}/favlist`)
+const nativeUrl = computed(() => buildNativePageUrl(`https://space.bilibili.com/${props.mid}/favlist`))
 
 async function load() {
   if (isLoading.value)
     return
   isLoading.value = true
-  errorMessage.value = ''
   try {
     const list = await fetchSpaceFavFolders(props.mid)
     folders.value = list
       .map(item => toFavFolderCard(item, props.mid))
       .filter((card): card is FavFolderCard => card !== null)
+    errorMessage.value = ''
     loaded.value = true
   }
   catch (error) {
@@ -92,7 +93,7 @@ defineExpose({
       </a>
     </div>
 
-    <div v-else-if="isLoading && !loaded" class="space-fav__skeletons" aria-hidden="true">
+    <div v-else-if="isLoading && !errorMessage" class="space-fav__skeletons" aria-hidden="true">
       <div v-for="index in 4" :key="index" class="space-fav__skeleton-card">
         <SkeletonBlock :rows="1" :height="112" />
         <SkeletonBlock :rows="1" :height="14" width="70%" />
@@ -101,18 +102,19 @@ defineExpose({
     </div>
 
     <ErrorState
-      v-else-if="errorMessage"
+      v-if="errorMessage"
+      :compact="folders.length > 0"
       :title="t.errorTitle"
       :message="errorMessage"
       :retry-label="t.retry"
       :fallback-hint="t.errorFallbackHint"
+      :busy="isLoading"
+      :action-link="{ href: nativeUrl, label: t.errorNative }"
       @retry="load()"
-    >
-      <a class="space-fav__native" :href="nativeUrl">{{ t.errorNative }}</a>
-    </ErrorState>
+    />
 
     <EmptyState
-      v-else-if="loaded"
+      v-else-if="loaded && !isLoading && !folders.length"
       :title="t.favEmptyTitle"
       :description="t.favEmptyDescription"
     >
@@ -122,7 +124,7 @@ defineExpose({
       </button>
     </EmptyState>
 
-    <p v-if="isLoading && folders.length" class="space-fav__loading" role="status">
+    <p v-if="isLoading && folders.length && !errorMessage" class="space-fav__loading" role="status">
       {{ t.loading }}
     </p>
   </section>

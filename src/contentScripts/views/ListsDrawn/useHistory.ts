@@ -71,6 +71,7 @@ export function useHistory() {
   let cursor: { max: number, viewAt: number, business: string } | undefined
   /** 请求序号：切页 / 重试时丢弃上一轮迟到的响应 */
   let requestSeq = 0
+  let failedLoad: 'first' | 'more' | undefined
 
   const cards = computed(() => items.value.map(historyToCard))
 
@@ -103,6 +104,7 @@ export function useHistory() {
     hasMore.value = true
     loaded.value = false
     error.value = ''
+    failedLoad = undefined
     needLogin.value = false
     keyword.value = ''
     selection.exitSelectMode()
@@ -113,7 +115,6 @@ export function useHistory() {
     const seq = ++requestSeq
     if (isFirst) {
       loading.value = true
-      error.value = ''
       needLogin.value = false
     }
     else {
@@ -124,6 +125,8 @@ export function useHistory() {
       const page = await fetchHistoryPage(isFirst ? undefined : cursor)
       if (seq !== requestSeq)
         return
+      error.value = ''
+      failedLoad = undefined
       if (isFirst) {
         items.value = page.items
       }
@@ -147,6 +150,7 @@ export function useHistory() {
       if (seq !== requestSeq)
         return
       error.value = toErrorMessage(err)
+      failedLoad = isFirst ? 'first' : 'more'
       needLogin.value = isLoginRequiredError(err)
       loaded.value = true
     }
@@ -160,14 +164,17 @@ export function useHistory() {
 
   /** 首次加载 / 重试 */
   async function load() {
-    cursor = undefined
-    hasMore.value = true
     await loadPage(true)
+  }
+
+  async function retry() {
+    if (failedLoad && !loading.value && !loadingMore.value)
+      await loadPage(failedLoad === 'first')
   }
 
   /** 加载更多（滚动到底触发） */
   async function loadMore() {
-    if (loading.value || loadingMore.value || !hasMore.value)
+    if (loading.value || loadingMore.value || !hasMore.value || error.value)
       return
     await loadPage(false)
   }
@@ -271,6 +278,7 @@ export function useHistory() {
     batchResult: selection.lastOutcome,
     load,
     loadMore,
+    retry,
     resetState,
     refreshPausedState,
     removeOne,

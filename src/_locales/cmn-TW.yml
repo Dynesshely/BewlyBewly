@@ -64,6 +64,8 @@ common:
   performance_impact_warn: 這個功能可能會降低效能！
   no_more_content: 沒有更多內容了
   request_failed: 請求失敗，請檢查網路連線
+  request_timeout: 請求逾時
+  retry: 重試
 
   operation:
     add: 新增

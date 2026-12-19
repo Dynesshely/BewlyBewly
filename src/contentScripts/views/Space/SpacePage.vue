@@ -15,8 +15,7 @@
  *
  *   主页 / 动态 / 合集和系列 / 收藏夹
  *
- * 切换只改内部状态，并用 `history.replaceState` 把 `?tab=` 写进地址栏
- * （**不整页跳转**：改 pathname 会被 mount.ts 判定成离开主页而拆掉覆盖层）。
+ * 切换只改内部状态，并用 `history.replaceState` 把标签写进空间主页地址。
  * 刷新时按 URL 恢复（parseSpaceMainTab）。
  *
  * 排序 tab 切换仍然只改内部状态并让网格重拉第 1 页（原生排序本来就不进 URL）。
@@ -49,6 +48,7 @@ const props = defineProps<{
   /** 地址栏 ?fid=（收藏夹子页），没有则取第一个收藏夹 */
   initialFavId?: number | null
 }>()
+const emit = defineEmits<{ routeChange: [] }>()
 
 const { t } = useSpaceI18n()
 const { handleBackToTop } = useBewlyApp()
@@ -124,21 +124,18 @@ function selectMainTab(next: SpaceMainTabId) {
 function syncUrl() {
   try {
     const search = buildSpaceTabSearch(mainTab.value)
-    const url = `${location.pathname}${search}${location.hash}`
-    if (`${location.pathname}${location.search}${location.hash}` !== url)
+    const url = `/${props.mid}${search}${location.hash}`
+    if (`${location.pathname}${location.search}${location.hash}` !== url) {
       history.replaceState(history.state, '', url)
+      emit('routeChange')
+    }
   }
   catch {
     // 地址栏不是必须的：写不进去只影响刷新后的落点
   }
 }
 
-/**
- * 切排序：重置网格并重拉第 1 页。
- *
- * 排序显式传给网格（`reload(sort)`），不能只改 sort.value 再让网格读 props ——
- * 本组件与网格的 props 更新都在下一拍，网格立刻发的请求会拿到旧排序。
- */
+/** 网格按新的排序重拉第一页。 */
 function selectSort(next: SpaceSortId) {
   if (next === sort.value)
     return
@@ -147,17 +144,18 @@ function selectSort(next: SpaceSortId) {
   handleBackToTop()
   // 换排序后旧高亮就不再指向「刚看的那张」了，清掉避免误导
   pageNav.clear()
-  void gridRef.value?.reload(next)
 }
 
 /** 页面刷新动作（覆盖层的刷新按钮 / 键盘刷新）：刷新当前标签 */
 function refreshCurrentTab() {
   if (mainTab.value === 'home')
-    void gridRef.value?.reload(sort.value)
+    void gridRef.value?.reload()
   else if (mainTab.value === 'dynamic')
     void dynamicRef.value?.reload()
   else if (mainTab.value === 'lists')
     void seriesRef.value?.reload()
+  else if (mainTab.value === 'favlist')
+    favlistRef.value?.reload()
   else
     void favRef.value?.reload()
 }
@@ -191,9 +189,10 @@ onBeforeUnmount(() => {
 
 onMounted(() => {
   // 地址栏里带着非法 / 他人收藏夹的 tab 时收敛回主页，避免刷新后停在一个画不出来的标签
-  if (mainTab.value === 'fav' && !isSelf.value)
+  if (mainTab.value === 'fav' && !isSelf.value) {
     mainTab.value = 'home'
-  syncUrl()
+    syncUrl()
+  }
   bindRefreshAction()
 })
 
@@ -237,7 +236,13 @@ defineExpose({ refreshCurrentTab })
     <DynamicList v-else-if="mainTab === 'dynamic'" ref="dynamicRef" :mid="mid" />
     <SeriesList v-else-if="mainTab === 'lists'" ref="seriesRef" :mid="mid" />
     <FavFolders v-else-if="mainTab === 'fav'" ref="favRef" :mid="mid" />
-    <FavlistPage v-else-if="mainTab === 'favlist'" ref="favlistRef" :mid="mid" :initial-fid="initialFavId" />
+    <FavlistPage
+      v-else-if="mainTab === 'favlist'"
+      ref="favlistRef"
+      :mid="mid"
+      :initial-fid="initialFavId"
+      @route-change="emit('routeChange')"
+    />
 
     <BackToTopButton
       :show-top="showTop"

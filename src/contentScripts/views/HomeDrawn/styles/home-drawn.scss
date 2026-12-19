@@ -300,31 +300,11 @@ html.bewly-home-drawn body {
   height: 1px;
 }
 
-.home-drawn-feed__status,
-.home-drawn-feed__error {
+.home-drawn-feed__status {
   margin: 0;
   font-size: 13px;
   color: var(--bew-text-3);
   text-align: center;
-}
-
-.home-drawn-feed__error {
-  color: var(--bew-error-color, #f53f3f);
-}
-
-.home-drawn-feed__retry {
-  margin-left: 8px;
-  padding: 2px 10px;
-  font-size: 13px;
-  color: var(--bew-text-1);
-  cursor: pointer;
-  background: var(--bew-fill-2);
-  border: 0;
-  border-radius: var(--bew-radius-sm, 8px);
-}
-
-.home-drawn-feed__retry:hover {
-  background: var(--bew-fill-3);
 }
 
 .home-drawn-feed__more {
@@ -351,20 +331,11 @@ html.bewly-home-drawn body {
   opacity: 0.6;
 }
 
-.home-drawn-feed__more:focus-visible,
-.home-drawn-feed__retry:focus-visible {
+.home-drawn-feed__more:focus-visible {
   outline: 2px solid var(--bew-theme-color);
   outline-offset: 2px;
 }
 
-.home-drawn-feed__link {
-  color: var(--bew-theme-color);
-  text-decoration: none;
-}
-
-.home-drawn-feed__link:hover {
-  text-decoration: underline;
-}
 /* #endregion */
 
 /* #region 回到顶部 */

@@ -85,8 +85,7 @@ const subtitle = computed(() => (fav.selectedTitle.value
   ? tl('favoritesSubtitle', { name: fav.selectedTitle.value, count: fav.selectedTotal.value })
   : tl('favoritesFolders')))
 
-const showSkeleton = computed(() => fav.loading.value && !fav.loaded.value)
-const showError = computed(() => Boolean(fav.error.value) && fav.cards.value.length === 0)
+const showSkeleton = computed(() => fav.loading.value && !fav.loaded.value && !fav.error.value)
 const showNoFolder = computed(() => (
   !fav.loading.value
   && fav.loadedFolders.value
@@ -122,6 +121,8 @@ const sidebarLabels = computed(() => ({
   title: tl('favoritesFolders'),
   create: tl('favoritesNewFolder'),
   placeholder: tl('favoritesFolderName'),
+  manage: tl('favoritesManage'),
+  save: tl('favoritesSave'),
   rename: tl('favoritesRename'),
   remove: tl('favoritesDelete'),
   removeTitle: tl('favoritesDeleteConfirmTitle'),
@@ -131,7 +132,8 @@ const sidebarLabels = computed(() => ({
 }))
 
 onMounted(() => {
-  void fav.load(userId.value)
+  if (loggedIn.value)
+    void fav.load(userId.value)
 })
 
 // j / k 浏览：翻译成方向键交给全局卡片导航；X 进入 / 退出批量选择（见 useListsKeyboardNav）
@@ -176,6 +178,7 @@ async function handleRename(id: number, title: string) {
     toast.error(tl('favoritesRenameFailed'))
   else
     toast.success(tl('favoritesRenamedOk'))
+  return !reason
 }
 
 async function handleRemoveFolder(id: number) {
@@ -184,6 +187,7 @@ async function handleRemoveFolder(id: number) {
     toast.error(tl('favoritesDeleteFailed'))
   else
     toast.success(tl('favoritesDeletedOk'))
+  return !reason
 }
 
 async function handleCreateFolder(title: string) {
@@ -270,7 +274,7 @@ function jumpToLoginPage() {
 
 <template>
   <div class="bewly-list-page lists-drawn-page lists-drawn-favorites" data-bewly-lists-drawn="favorites">
-    <template v-if="loggedIn">
+    <template v-if="loggedIn && !fav.needLogin.value">
       <ListPageHeader :title="tl('favoritesTitle')" :subtitle="subtitle" :cover="heroCover">
         <template #actions>
           <Button
@@ -303,14 +307,12 @@ function jumpToLoginPage() {
         <FavoriteFolderSidebar
           :folders="fav.folderList.value"
           :selected-id="fav.selectedId.value"
-          :pending="fav.pending.value"
-          :create-pending="fav.pending.value"
+          :pending="fav.pending.value || fav.loadingFolders.value"
           :creating="fav.creating.value"
-          :create-draft="fav.createDraft.value"
           :labels="sidebarLabels"
+          :rename-folder="handleRename"
+          :remove-folder="handleRemoveFolder"
           @select="fav.selectFolder"
-          @rename="handleRename"
-          @remove="handleRemoveFolder"
           @open-create="fav.openCreate()"
           @cancel-create="fav.closeCreate()"
           @create="handleCreateFolder"
@@ -346,16 +348,6 @@ function jumpToLoginPage() {
 
           <ListSkeleton v-if="showSkeleton" :view-mode="viewMode" />
 
-          <ListsErrorState
-            v-else-if="showError"
-            :title="tl('errorTitle')"
-            :message="fav.error.value"
-            :retry-label="tl('retry')"
-            native-url="https://www.bilibili.com/account/favlist"
-            :native-label="tl('openNative')"
-            @retry="fav.load(userId)"
-          />
-
           <ListEmptyState
             v-else-if="showNoFolder"
             :title="tl('favoritesNoFolder')"
@@ -370,7 +362,7 @@ function jumpToLoginPage() {
             :icon="emptyState.icon"
           />
 
-          <template v-else>
+          <template v-else-if="sortedCards.length">
             <ListsCardSection
               v-for="section in sections"
               :key="section.key"
@@ -385,17 +377,29 @@ function jumpToLoginPage() {
               @action="handleCardAction"
               @toggle-select="fav.toggleSelect"
             />
-
-            <div v-if="fav.hasMore.value" class="lists-load-more">
-              <Button size="small" :disabled="fav.loadingMore.value" @click="fav.loadMore()">
-                {{ fav.loadingMore.value ? tl('loadingMore') : tl('loadMore') }}
-              </Button>
-              <span class="lists-load-more__note">{{ tl('loadedCount', { count: sortedCards.length }) }}</span>
-            </div>
-            <p v-else-if="sortedCards.length > 0" class="lists-end">
-              {{ tl('noMore') }}
-            </p>
           </template>
+
+          <div v-if="fav.loaded.value && fav.hasMore.value && !fav.error.value" class="lists-load-more">
+            <Button size="small" :disabled="fav.loading.value || fav.loadingMore.value" @click="fav.loadMore()">
+              {{ fav.loadingMore.value ? tl('loadingMore') : tl('loadMore') }}
+            </Button>
+            <span class="lists-load-more__note">{{ tl('loadedCount', { count: sortedCards.length }) }}</span>
+          </div>
+          <p v-else-if="sortedCards.length > 0 && !fav.error.value" class="lists-end">
+            {{ tl('noMore') }}
+          </p>
+
+          <ListsErrorState
+            v-if="fav.error.value"
+            :title="tl('errorTitle')"
+            :message="fav.error.value"
+            :retry-label="tl('retry')"
+            :native-url="fav.cards.value.length ? undefined : 'https://www.bilibili.com/account/favlist'"
+            :native-label="tl('openNative')"
+            :compact="fav.cards.value.length > 0"
+            :busy="fav.loading.value || fav.loadingMore.value || fav.pending.value"
+            @retry="fav.retry(userId)"
+          />
         </div>
       </div>
     </template>

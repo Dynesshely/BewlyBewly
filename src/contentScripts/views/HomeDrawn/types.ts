@@ -4,6 +4,12 @@
  * 字段来自 2026-11-19 真机实测（`GET /x/web-interface/wbi/index/top/feed/rcmd`，
  * 带 cookie + wbi 签名，响应 code 0）。这里只声明用到的字段，其余保持宽松。
  */
+import type { Video } from '~/components/VideoCard/types'
+
+export interface HomeCard {
+  key: string
+  video: Video
+}
 
 /** `data.item[]` 里的一条（真机字段名） */
 export interface HomeFeedItem {

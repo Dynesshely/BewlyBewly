@@ -30,8 +30,6 @@ export interface HomeDrawnMessages {
   loadMore: string
   retry: string
   errorTitle: string
-  /** 错误态里的回退入口：在原版首页打开 */
-  errorNative: string
   emptyTitle: string
   emptyDescription: string
   end: string
@@ -76,7 +74,6 @@ const CMN_CN: HomeDrawnMessages = {
   loadMore: '加载更多',
   retry: '重试',
   errorTitle: '推荐加载失败',
-  errorNative: '在原版首页打开',
   emptyTitle: '暂时没有推荐',
   emptyDescription: '接口这次没有返回可展示的内容，重试一次或稍后再来。',
   end: '没有更多了',
@@ -116,7 +113,6 @@ const CMN_TW: HomeDrawnMessages = {
   loadMore: '載入更多',
   retry: '重試',
   errorTitle: '推薦載入失敗',
-  errorNative: '在原版首頁開啟',
   emptyTitle: '暫時沒有推薦',
   emptyDescription: '介面這次沒有回傳可顯示的內容，重試一次或稍後再來。',
   end: '沒有更多了',
@@ -147,7 +143,6 @@ const JYUT: HomeDrawnMessages = {
   refreshing: 'Refresh 緊…',
   loading: '載入緊…',
   retry: '再試一次',
-  errorNative: '喺原版首頁開啟',
   emptyDescription: '呢次冇嘢可以睇，再試一次或者遲啲再嚟。',
   end: '冇喇',
 }
@@ -167,7 +162,6 @@ const EN: HomeDrawnMessages = {
   loadMore: 'Load more',
   retry: 'Retry',
   errorTitle: 'Failed to load recommendations',
-  errorNative: 'Open the original homepage',
   emptyTitle: 'No recommendations right now',
   emptyDescription: 'The feed returned nothing to show this time. Retry, or come back later.',
   end: 'No more videos',

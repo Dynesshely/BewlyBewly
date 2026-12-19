@@ -3,7 +3,7 @@ import type { PopularVideoItem } from '../types'
 import EmptyState from '~/components/Feedback/EmptyState.vue'
 import ErrorState from '~/components/Feedback/ErrorState.vue'
 import { useListPageActions } from '~/composables/useListPageActions'
-import { NATIVE_POPULAR_URL } from '../constants'
+import { buildNativePageUrl } from '~/utils/page'
 import { getPrecious } from '../fetcher'
 import { formatTemplate, usePopularI18n } from '../i18n'
 import { getAchievementTag, toVideoCard } from '../utils'
@@ -17,23 +17,23 @@ const explain = ref<string>('')
 const isLoading = ref<boolean>(false)
 const hasLoadedOnce = ref<boolean>(false)
 const errorMessage = ref<string>('')
+const nativeUrl = buildNativePageUrl()
 
 async function load() {
   if (isLoading.value)
     return
   isLoading.value = true
-  errorMessage.value = ''
   try {
     const data = await getPrecious()
     videos.value = data.list
     explain.value = data.explain
     hasLoadedOnce.value = true
+    errorMessage.value = ''
   }
   catch (error) {
     errorMessage.value = error instanceof Error
       ? error.message
       : String(error)
-    videos.value = []
   }
   finally {
     isLoading.value = false
@@ -86,27 +86,26 @@ defineExpose({
     </template>
 
     <template v-else>
-      <div v-if="isLoading" class="popular-grid" aria-hidden="true">
+      <div v-if="isLoading && !errorMessage" class="popular-grid" aria-hidden="true">
         <VideoCardSkeleton v-for="item in SKELETON_COUNT" :key="item" />
       </div>
 
-      <ErrorState
-        v-else-if="errorMessage"
-        :title="t.errorTitle"
-        :message="errorMessage"
-        :retry-label="t.retry"
-        @retry="load"
-      >
-        <a class="popular-text-button" :href="NATIVE_POPULAR_URL" target="_blank" rel="noopener">
-          {{ t.errorNative }}
-        </a>
-      </ErrorState>
-
       <EmptyState
-        v-else-if="hasLoadedOnce && !isLoading"
+        v-else-if="hasLoadedOnce && !errorMessage"
         :title="t.emptyTitle"
         :description="t.emptyDescription"
       />
     </template>
+
+    <ErrorState
+      v-if="errorMessage"
+      :compact="videos.length > 0"
+      :title="t.errorTitle"
+      :message="errorMessage"
+      :retry-label="t.retry"
+      :busy="isLoading"
+      :action-link="{ href: nativeUrl, label: t.errorNative, newTab: true }"
+      @retry="load"
+    />
   </section>
 </template>

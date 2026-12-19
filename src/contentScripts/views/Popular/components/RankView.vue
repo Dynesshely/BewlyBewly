@@ -4,9 +4,10 @@ import type { RankPgcRankItem, RankVideoRankItem } from '../types'
 import EmptyState from '~/components/Feedback/EmptyState.vue'
 import ErrorState from '~/components/Feedback/ErrorState.vue'
 import { useListPageActions } from '~/composables/useListPageActions'
-import { NATIVE_RANK_URL } from '../constants'
+import { buildNativePageUrl } from '~/utils/page'
 import { getRankPgc, getRankVideos } from '../fetcher'
 import { usePopularI18n } from '../i18n'
+import { pathForRegion } from '../utils'
 import RankPgcRow from './RankPgcRow.vue'
 import RankRegionTabs from './RankRegionTabs.vue'
 import RankVideoRow from './RankVideoRow.vue'
@@ -23,51 +24,71 @@ const pgcItems = ref<RankPgcRankItem[]>([])
 const isLoading = ref<boolean>(false)
 const hasLoadedOnce = ref<boolean>(false)
 const errorMessage = ref<string>('')
+const nativeUrl = computed(() => buildNativePageUrl(new URL(pathForRegion(props.region), location.origin)))
+let requestId = 0
 const isPgc = computed(() => Boolean(props.region.seasonType))
 const hasItems = computed(() => isPgc.value
   ? pgcItems.value.length > 0
   : videoItems.value.length > 0)
 
 async function load() {
-  if (isLoading.value)
-    return
-
+  const request = ++requestId
+  const { seasonType, rid } = props.region
   isLoading.value = true
-  errorMessage.value = ''
-  videoItems.value = []
-  pgcItems.value = []
   try {
-    if (props.region.seasonType !== undefined) {
-      pgcItems.value = await getRankPgc(props.region.seasonType) as RankPgcRankItem[]
+    if (seasonType !== undefined) {
+      const items = await getRankPgc(seasonType)
+      if (request !== requestId)
+        return
+      pgcItems.value = items
     }
     else {
-      videoItems.value = await getRankVideos(props.region.rid ?? 0)
+      const items = await getRankVideos(rid ?? 0)
+      if (request !== requestId)
+        return
+      videoItems.value = items
     }
     hasLoadedOnce.value = true
+    errorMessage.value = ''
   }
   catch (error) {
+    if (request !== requestId)
+      return
     errorMessage.value = error instanceof Error
       ? error.message
       : String(error)
   }
   finally {
-    isLoading.value = false
+    if (request === requestId)
+      isLoading.value = false
   }
 }
 
 watch(() => props.region.id, () => {
+  videoItems.value = []
+  pgcItems.value = []
+  errorMessage.value = ''
   void load()
 }, { immediate: true })
+
+function refresh() {
+  if (!isLoading.value)
+    return load()
+}
+
+onBeforeUnmount(() => {
+  ++requestId
+})
 
 useListPageActions({
   isLoading,
   // 整页一次性取回，触底不需要加载更多（占位以满足公共 hook 的签名）
   reachBottom: () => {},
-  refresh: () => load(),
+  refresh,
 })
 
 defineExpose({
-  refresh: () => load(),
+  refresh,
 })
 </script>
 
@@ -108,7 +129,7 @@ defineExpose({
     </template>
 
     <template v-else>
-      <div v-if="isLoading" class="popular-skeleton-list" aria-hidden="true">
+      <div v-if="isLoading && !errorMessage" class="popular-skeleton-list" aria-hidden="true">
         <div v-for="item in SKELETON_COUNT" :key="item" class="popular-skeleton-row">
           <span class="popular-skeleton-row__cover" />
           <div class="popular-skeleton-row__lines">
@@ -118,23 +139,22 @@ defineExpose({
         </div>
       </div>
 
-      <ErrorState
-        v-else-if="errorMessage"
-        :title="t.errorTitle"
-        :message="errorMessage"
-        :retry-label="t.retry"
-        @retry="load"
-      >
-        <a class="popular-text-button" :href="NATIVE_RANK_URL" target="_blank" rel="noopener">
-          {{ t.errorNative }}
-        </a>
-      </ErrorState>
-
       <EmptyState
-        v-else-if="hasLoadedOnce && !isLoading"
+        v-else-if="hasLoadedOnce && !errorMessage"
         :title="t.emptyTitle"
         :description="t.emptyDescription"
       />
     </template>
+
+    <ErrorState
+      v-if="errorMessage"
+      :compact="hasItems"
+      :title="t.errorTitle"
+      :message="errorMessage"
+      :retry-label="t.retry"
+      :busy="isLoading"
+      :action-link="{ href: nativeUrl, label: t.errorNative, newTab: true }"
+      @retry="refresh"
+    />
   </section>
 </template>

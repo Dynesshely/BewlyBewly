@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import type { List as VideoItem, WatchLaterResult } from '~/models/video/watchLater'
+import type { APIResult } from '~/utils/api'
 import Empty from '~/components/Empty.vue'
+import ErrorState from '~/components/Feedback/ErrorState.vue'
 import Loading from '~/components/Loading.vue'
 import Progress from '~/components/Progress.vue'
 import api from '~/utils/api'
@@ -8,7 +10,9 @@ import { calcCurrentTime } from '~/utils/dataFormatter'
 import { getCSRF, removeHttpFromUrl } from '~/utils/main'
 
 const watchLaterList = reactive<VideoItem[]>([])
-const isLoading = ref<boolean>()
+const isLoading = ref(false)
+const needsLogin = ref(false)
+const loadError = ref<APIResult>()
 const viewAllUrl = computed((): string => {
   return 'https://www.bilibili.com/watchlater/list'
 })
@@ -32,27 +36,41 @@ function getWatchLaterUrl(bvid: string): string {
 /**
  * Get watch later list
  */
-function getAllWatchLaterList() {
+async function getAllWatchLaterList() {
+  if (isLoading.value)
+    return
   isLoading.value = true
-  watchLaterList.length = 0
-
-  api.watchlater.getAllWatchLaterList()
-    .then((res: WatchLaterResult) => {
-      if (res.code === 0)
-        Object.assign(watchLaterList, res.data.list)
-
-      isLoading.value = false
-    })
+  loadError.value = undefined
+  try {
+    const res: APIResult<WatchLaterResult['data']> = await api.watchlater.getAllWatchLaterList()
+    needsLogin.value = res.code === -101 || res.code === -111
+    if (needsLogin.value) {
+      watchLaterList.length = 0
+    }
+    else if (res.code === 0 && (Array.isArray(res.data?.list) || res.data?.count === 0)) {
+      watchLaterList.splice(0, watchLaterList.length, ...(Array.isArray(res.data.list)
+        ? res.data.list
+        : []))
+    }
+    else {
+      loadError.value = res
+    }
+  }
+  finally {
+    isLoading.value = false
+  }
 }
 
-function deleteWatchLaterItem(index: number, aid: number) {
+function deleteWatchLaterItem(aid: number) {
   api.watchlater.removeFromWatchLater({
     aid,
     csrf: getCSRF(),
   })
     .then((res) => {
       if (res.code === 0) {
-        watchLaterList.splice(index, 1)
+        const index = watchLaterList.findIndex(item => item.aid === aid)
+        if (index >= 0)
+          watchLaterList.splice(index, 1)
       }
     })
 }
@@ -118,9 +136,19 @@ function deleteWatchLaterItem(index: number, aid: number) {
         flex="~ items-center"
       />
 
-      <!-- empty -->
+      <ErrorState
+        v-else-if="loadError"
+        compact
+        :title="$t(loadError.transportError?.kind === 'timeout' ? 'common.request_timeout' : 'common.request_failed')"
+        :message="loadError.code !== 0 && (!loadError.transportError || loadError.transportError.status) ? loadError.message : undefined"
+        :retry-label="$t('common.retry')"
+        @retry="getAllWatchLaterList"
+      />
+
+      <!-- empty or expired session -->
       <Empty
-        v-if="!isLoading && watchLaterList.length === 0"
+        v-else-if="!isLoading && watchLaterList.length === 0"
+        :description="needsLogin ? $t('common.please_log_in_first') : undefined"
         pos="absolute top-0 left-0"
         bg="$bew-content"
         z="0" w="full" h="full"
@@ -131,7 +159,7 @@ function deleteWatchLaterItem(index: number, aid: number) {
       <!-- watchlater -->
       <TransitionGroup name="list">
         <ALink
-          v-for="(item, index) in watchLaterList"
+          v-for="item in watchLaterList"
           :key="item.aid"
           :href="getWatchLaterUrl(item.bvid)"
           class="group"
@@ -161,7 +189,7 @@ function deleteWatchLaterItem(index: number, aid: number) {
                 text="white xs"
                 duration-300
                 border="rounded-full"
-                @click.stop.prevent="deleteWatchLaterItem(index, item.aid)"
+                @click.stop.prevent="deleteWatchLaterItem(item.aid)"
               >
                 <i i-mingcute:close-line />
               </div>
